@@ -279,6 +279,35 @@ paths:
                     $ref: '#/components/schemas/AttributeSchema'
                   record:
                     $ref: '#/components/schemas/AttributeSchema'
+  /system-catalog/:
+    get:
+      tags:
+        - system-catalog
+      summary: Get the authenticated system catalog
+      description: >-
+        Read-only collection for authenticated clients. Results include entries in
+        every lifecycle state; selectable indicates eligibility for new selections.
+      security:
+        - JWTAuth: []
+      parameters:
+        - $ref: '#/components/parameters/paginationPage'
+        - $ref: '#/components/parameters/paginationPageSize'
+      responses:
+        '200':
+          description: Paginated system catalog entries
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Pagination'
+                  - type: object
+                    properties:
+                      results:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/SystemCatalogEntry'
+        '401':
+          $ref: '#/components/responses/NotAuthenticated'
   /template/:
     get:
       tags:
@@ -969,6 +998,56 @@ components:
         name:
           description: Name of the function template
           type: string
+    SystemCatalogEntry:
+      type: object
+      required:
+        - key
+        - source
+        - name
+        - logical_name
+        - keywords
+        - state
+        - selectable
+      properties:
+        key:
+          description: >-
+            Stable globally unique key. Manual entries receive an immutable TOJ-0001-form key;
+            ServiceNow entries use their ServiceNow identifier.
+          type: string
+          readOnly: true
+          example: TOJ-0001
+        source:
+          description: Source of the catalog entry
+          type: string
+          enum:
+            - servicenow
+            - manual
+        name:
+          description: Display name of the system
+          type: string
+        logical_name:
+          description: Logical name of the system
+          type: string
+        keywords:
+          description: Search keywords for the system
+          type: array
+          items:
+            type: string
+        state:
+          description: Lifecycle state of the catalog entry
+          type: string
+          enum:
+            - active
+            - passivated
+            - departed
+            - deactivated
+        selectable:
+          description: >-
+            Whether the entry can be selected for new descriptions. Active entries and
+            passivated ServiceNow entries are selectable; departed ServiceNow entries
+            and deactivated manual entries are not.
+          type: boolean
+          readOnly: true
     Pagination:
       type: object
       properties:
@@ -976,8 +1055,10 @@ components:
           type: integer
         next:
           type: string
+          nullable: true
         previous:
           type: string
+          nullable: true
     VersionHistory:
       type: object
       example:
