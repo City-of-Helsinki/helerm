@@ -69,6 +69,7 @@ AUDITLOG_INCLUDE_TRACKING_MODELS = (
     "metarecord.attributegroup",
     "metarecord.attributevalidationrule",
     "metarecord.bulkupdate",
+    "metarecord.systemcatalogentry",
 )
 
 AUDITLOG_MASK_CALLABLE = "helerm.auditlog_settings.custom_mask"
