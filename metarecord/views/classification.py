@@ -117,11 +117,19 @@ class ClassificationSerializer(serializers.ModelSerializer):
 
     def get_version_history(self, obj):
         request = self.context["request"]
-        classifications = (
-            Classification.objects.filter_for_user(request.user)
-            .filter(uuid=obj.uuid)
-            .order_by("version")
-        )
+
+        # Use cached versions if available (batch-fetched in view)
+        if request and hasattr(request, "versions_map"):
+            classifications = request.versions_map.get(obj.uuid, [])
+        else:
+            # Fallback for single object retrieval
+            classifications = (
+                Classification.objects.filter_for_user(request.user)
+                .filter(uuid=obj.uuid)
+                .order_by("version")
+            )
+
+        request = self.context["request"]
         ret = []
 
         for classification in classifications:
@@ -323,6 +331,24 @@ class ClassificationViewSet(viewsets.ModelViewSet):
         queryset = super().get_queryset()
         queryset = self.apply_queryset_filters(queryset)
 
-        return queryset.prefetch_related(
+        # Add prefetch for functions
+        queryset = queryset.prefetch_related(
             Prefetch("functions", queryset=function_qs, to_attr="prefetched_functions")
         )
+
+        # Batch fetch version histories and store on request for serializer
+        uuids = list(queryset.values_list("uuid", flat=True))
+        all_versions = (
+            Classification.objects.filter_for_user(user)
+            .filter(uuid__in=uuids)
+            .order_by("version")
+        )
+
+        versions_map = {}
+        for version in all_versions:
+            versions_map.setdefault(version.uuid, []).append(version)
+
+        # Store on request so serializer can access it
+        self.request.versions_map = versions_map
+
+        return queryset
