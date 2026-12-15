@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.3](https://github.com/City-of-Helsinki/helerm/compare/helerm-v1.12.2...helerm-v1.12.3) (2026-12-15)
+
+
+### Dependencies
+
+* Bump django from 5.2.17 to 5.2.20 ([2fe999a](https://github.com/City-of-Helsinki/helerm/commit/2fe999aecaa9848ce169240562173425e2ad36e3))
+
 ## [1.12.2](https://github.com/City-of-Helsinki/helerm/compare/helerm-v1.12.1...helerm-v1.12.2) (2026-11-10)
 
 
