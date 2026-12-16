@@ -150,3 +150,44 @@ def test_system_catalog_entry_key_cannot_be_reused_after_removal(source, state, 
             key=key,
             name="Replacement system",
         )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("state", "selectable"),
+    (
+        (SystemCatalogEntry.State.IN_USE, True),
+        (SystemCatalogEntry.State.PASSIVATED, True),
+        (SystemCatalogEntry.State.REMOVED, False),
+        (SystemCatalogEntry.State.RETIRED, False),
+    ),
+)
+def test_system_catalog_entry_selectability_matches_queryset(state, selectable):
+    source = (
+        SystemCatalogEntry.Source.MANUAL
+        if state == SystemCatalogEntry.State.RETIRED
+        else SystemCatalogEntry.Source.SERVICENOW
+    )
+    entry = SystemCatalogEntry.objects.create(
+        source=source,
+        key=f"test-{state.value}",
+        name="Finance system",
+        state=state,
+    )
+
+    assert entry.is_selectable() is selectable
+    assert (
+        SystemCatalogEntry.objects.selectable().filter(pk=entry.pk).exists()
+        is selectable
+    )
+
+
+@pytest.mark.django_db
+def test_minimal_service_now_entry_is_selectable():
+    entry = SystemCatalogEntry.objects.create(
+        source=SystemCatalogEntry.Source.SERVICENOW,
+        key="SYS-3003",
+        name="Finance system",
+    )
+
+    assert entry.is_selectable()
