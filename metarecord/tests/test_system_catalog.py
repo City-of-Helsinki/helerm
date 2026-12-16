@@ -80,3 +80,73 @@ def test_system_catalog_entry_key_is_unchanged_when_other_fields_change():
     entry.refresh_from_db()
 
     assert entry.key == "SYS-1003"
+
+
+@pytest.mark.django_db
+def test_system_catalog_entry_cannot_be_deleted():
+    entry = SystemCatalogEntry.objects.create(
+        source=SystemCatalogEntry.Source.SERVICENOW,
+        key="SYS-2000",
+        name="Finance system",
+    )
+
+    with pytest.raises(ValueError, match="System catalog entries cannot be deleted."):
+        entry.delete()
+
+    assert SystemCatalogEntry.objects.filter(pk=entry.pk).exists()
+
+
+@pytest.mark.django_db
+def test_system_catalog_entries_queryset_cannot_be_deleted():
+    entries = [
+        SystemCatalogEntry.objects.create(
+            source=SystemCatalogEntry.Source.SERVICENOW,
+            key=key,
+            name="Finance system",
+        )
+        for key in ("SYS-2001", "SYS-2002")
+    ]
+
+    with pytest.raises(ValueError, match="System catalog entries cannot be deleted."):
+        SystemCatalogEntry.objects.filter(
+            pk__in=[entry.pk for entry in entries]
+        ).delete()
+
+    assert (
+        SystemCatalogEntry.objects.filter(
+            pk__in=[entry.pk for entry in entries]
+        ).count()
+        == 2
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("source", "state", "key"),
+    (
+        (
+            SystemCatalogEntry.Source.SERVICENOW,
+            SystemCatalogEntry.State.REMOVED,
+            "SYS-2003",
+        ),
+        (
+            SystemCatalogEntry.Source.MANUAL,
+            SystemCatalogEntry.State.RETIRED,
+            "TOJ-0003",
+        ),
+    ),
+)
+def test_system_catalog_entry_key_cannot_be_reused_after_removal(source, state, key):
+    SystemCatalogEntry.objects.create(
+        source=source,
+        key=key,
+        name="Old system",
+        state=state,
+    )
+
+    with pytest.raises(IntegrityError), transaction.atomic():
+        SystemCatalogEntry.objects.create(
+            source=source,
+            key=key,
+            name="Replacement system",
+        )

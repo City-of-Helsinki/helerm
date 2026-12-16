@@ -4,6 +4,11 @@ from django.utils.translation import gettext_lazy as _
 from .base import TimeStampedModel, UUIDPrimaryKeyModel
 
 
+class SystemCatalogEntryQuerySet(models.QuerySet):
+    def delete(self):
+        raise ValueError("System catalog entries cannot be deleted.")
+
+
 class SystemCatalogEntry(TimeStampedModel, UUIDPrimaryKeyModel):
     class Source(models.TextChoices):
         SERVICENOW = "servicenow", _("ServiceNow")
@@ -33,6 +38,11 @@ class SystemCatalogEntry(TimeStampedModel, UUIDPrimaryKeyModel):
         default=State.IN_USE,
     )
 
+    objects = SystemCatalogEntryQuerySet.as_manager()
+
     class Meta:
         verbose_name = _("system catalog entry")
         verbose_name_plural = _("system catalog entries")
+
+    def delete(self, using=None, keep_parents=False):
+        raise ValueError("System catalog entries cannot be deleted.")
