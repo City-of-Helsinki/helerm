@@ -87,7 +87,7 @@ def test_system_catalog_entry_key_is_unchanged_when_other_fields_change():
 
     entry.name = "Updated finance system"
     entry.logical_name = "Updated finance"
-    entry.state = SystemCatalogEntry.State.PASSIVATED
+    entry.state = SystemCatalogEntry.State.WITHDRAWN
     entry.save()
     entry.refresh_from_db()
 
@@ -138,8 +138,13 @@ def test_system_catalog_entries_queryset_cannot_be_deleted():
     (
         (
             SystemCatalogEntry.Source.SERVICENOW,
-            SystemCatalogEntry.State.REMOVED,
+            SystemCatalogEntry.State.WITHDRAWN,
             "SYS-2003",
+        ),
+        (
+            SystemCatalogEntry.Source.SERVICENOW,
+            SystemCatalogEntry.State.MISSING,
+            "SYS-2004",
         ),
         (
             SystemCatalogEntry.Source.MANUAL,
@@ -148,7 +153,9 @@ def test_system_catalog_entries_queryset_cannot_be_deleted():
         ),
     ),
 )
-def test_system_catalog_entry_key_cannot_be_reused_after_removal(source, state, key):
+def test_system_catalog_entry_key_cannot_be_reused_after_state_change(
+    source, state, key
+):
     SystemCatalogEntry.objects.create(
         source=source,
         key=key,
@@ -175,12 +182,12 @@ def test_system_catalog_entry_key_cannot_be_reused_after_removal(source, state, 
         ),
         (
             SystemCatalogEntry.Source.SERVICENOW,
-            SystemCatalogEntry.State.PASSIVATED,
-            True,
+            SystemCatalogEntry.State.WITHDRAWN,
+            False,
         ),
         (
             SystemCatalogEntry.Source.SERVICENOW,
-            SystemCatalogEntry.State.REMOVED,
+            SystemCatalogEntry.State.MISSING,
             False,
         ),
         (
@@ -190,7 +197,9 @@ def test_system_catalog_entry_key_cannot_be_reused_after_removal(source, state, 
         ),
     ),
 )
-def test_system_catalog_entry_selectability_matches_queryset(source, state, selectable):
+def test_system_catalog_entry_selectability_for_new_description_matches_queryset(
+    source, state, selectable
+):
     entry = SystemCatalogEntry.objects.create(
         source=source,
         key=f"test-{state.value}",
@@ -198,9 +207,11 @@ def test_system_catalog_entry_selectability_matches_queryset(source, state, sele
         state=state,
     )
 
-    assert entry.is_selectable() is selectable
+    assert entry.is_selectable_for_new_description() is selectable
     assert (
-        SystemCatalogEntry.objects.selectable().filter(pk=entry.pk).exists()
+        SystemCatalogEntry.objects.selectable_for_new_description()
+        .filter(pk=entry.pk)
+        .exists()
         is selectable
     )
 
@@ -213,4 +224,4 @@ def test_minimal_service_now_entry_is_selectable():
         name="Finance system",
     )
 
-    assert entry.is_selectable()
+    assert entry.is_selectable_for_new_description()

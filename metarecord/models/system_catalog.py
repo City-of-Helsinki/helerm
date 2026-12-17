@@ -8,7 +8,7 @@ class SystemCatalogEntryQuerySet(models.QuerySet):
     def delete(self):
         raise ValueError("System catalog entries cannot be deleted.")
 
-    def selectable(self):
+    def selectable_for_new_description(self):
         return self.filter(state__in=SystemCatalogEntry.SELECTABLE_STATES)
 
 
@@ -19,11 +19,11 @@ class SystemCatalogEntry(TimeStampedModel, UUIDPrimaryKeyModel):
 
     class State(models.TextChoices):
         IN_USE = "in_use", _("In use")
-        PASSIVATED = "passivated", _("Passivated")
-        REMOVED = "removed", _("Removed")
+        WITHDRAWN = "withdrawn", _("Withdrawn")
+        MISSING = "missing", _("Missing")
         RETIRED = "retired", _("Retired")
 
-    SELECTABLE_STATES = (State.IN_USE, State.PASSIVATED)
+    SELECTABLE_STATES = (State.IN_USE,)
 
     source = models.CharField(
         verbose_name=_("source"), max_length=10, choices=Source.choices
@@ -51,7 +51,7 @@ class SystemCatalogEntry(TimeStampedModel, UUIDPrimaryKeyModel):
         verbose_name = _("system catalog entry")
         verbose_name_plural = _("system catalog entries")
 
-    def is_selectable(self):
+    def is_selectable_for_new_description(self):
         return self.state in self.SELECTABLE_STATES
 
     def delete(self, using=None, keep_parents=False):
