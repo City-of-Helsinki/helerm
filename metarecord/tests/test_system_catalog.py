@@ -18,7 +18,6 @@ def test_system_catalog_entry_stores_all_fields_and_defaults_to_in_use(source, k
         key=key,
         name="Finance system",
         logical_name="Finance",
-        keywords=["finance", "ERP"],
     )
     entry.refresh_from_db()
 
@@ -27,25 +26,38 @@ def test_system_catalog_entry_stores_all_fields_and_defaults_to_in_use(source, k
     assert entry.key == key
     assert entry.name == "Finance system"
     assert entry.logical_name == "Finance"
-    assert entry.keywords == ["finance", "ERP"]
+    assert entry.alias == ""
     assert entry.state == SystemCatalogEntry.State.IN_USE
     assert entry.created_at is not None
     assert entry.modified_at is not None
 
 
 @pytest.mark.django_db
-def test_system_catalog_entry_allows_empty_logical_name_and_keywords():
+def test_system_catalog_entry_stores_servicenow_alias():
+    entry = SystemCatalogEntry.objects.create(
+        source=SystemCatalogEntry.Source.SERVICENOW,
+        key="SYS-1004",
+        name="Finance system",
+        alias="finance",
+    )
+    entry.refresh_from_db()
+
+    assert entry.alias == "finance"
+
+
+@pytest.mark.django_db
+def test_system_catalog_entry_allows_empty_logical_name_and_alias():
     entry = SystemCatalogEntry.objects.create(
         source=SystemCatalogEntry.Source.SERVICENOW,
         key="SYS-1001",
         name="Finance system",
         logical_name="",
-        keywords=[],
+        alias="",
     )
     entry.refresh_from_db()
 
     assert entry.logical_name == ""
-    assert entry.keywords == []
+    assert entry.alias == ""
 
 
 @pytest.mark.django_db
@@ -154,20 +166,31 @@ def test_system_catalog_entry_key_cannot_be_reused_after_removal(source, state, 
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("state", "selectable"),
+    ("source", "state", "selectable"),
     (
-        (SystemCatalogEntry.State.IN_USE, True),
-        (SystemCatalogEntry.State.PASSIVATED, True),
-        (SystemCatalogEntry.State.REMOVED, False),
-        (SystemCatalogEntry.State.RETIRED, False),
+        (
+            SystemCatalogEntry.Source.SERVICENOW,
+            SystemCatalogEntry.State.IN_USE,
+            True,
+        ),
+        (
+            SystemCatalogEntry.Source.SERVICENOW,
+            SystemCatalogEntry.State.PASSIVATED,
+            True,
+        ),
+        (
+            SystemCatalogEntry.Source.SERVICENOW,
+            SystemCatalogEntry.State.REMOVED,
+            False,
+        ),
+        (
+            SystemCatalogEntry.Source.MANUAL,
+            SystemCatalogEntry.State.RETIRED,
+            False,
+        ),
     ),
 )
-def test_system_catalog_entry_selectability_matches_queryset(state, selectable):
-    source = (
-        SystemCatalogEntry.Source.MANUAL
-        if state == SystemCatalogEntry.State.RETIRED
-        else SystemCatalogEntry.Source.SERVICENOW
-    )
+def test_system_catalog_entry_selectability_matches_queryset(source, state, selectable):
     entry = SystemCatalogEntry.objects.create(
         source=source,
         key=f"test-{state.value}",
