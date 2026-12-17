@@ -35,7 +35,9 @@ class SystemCatalogEntry(TimeStampedModel, UUIDPrimaryKeyModel):
     logical_name = models.CharField(
         verbose_name=_("logical name"), max_length=256, blank=True, default=""
     )
-    keywords = models.JSONField(verbose_name=_("keywords"), blank=True, default=list)
+    alias = models.CharField(
+        verbose_name=_("alias"), max_length=256, blank=True, default=""
+    )
     state = models.CharField(
         verbose_name=_("state"),
         max_length=10,
