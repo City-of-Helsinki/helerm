@@ -1,3 +1,11 @@
+SYSTEM_FIELD_IDENTIFIERS = (
+    "RegistrationSystem",
+    "StorageSystem",
+    "ArchivingSystem",
+)
+
+HIDDEN_ATTRIBUTE_IDENTIFIERS = ("InformationSystem", *SYSTEM_FIELD_IDENTIFIERS)
+
 PREDEFINED_ATTRIBUTES = [
     {
         "identifier": "PhaseType",
@@ -90,6 +98,18 @@ PREDEFINED_ATTRIBUTES = [
     {
         "identifier": "InformationSystem",
         "name": "Tietojärjestelmä",
+    },
+    {
+        "identifier": "RegistrationSystem",
+        "name": "Rekisteröintijärjestelmä",
+    },
+    {
+        "identifier": "StorageSystem",
+        "name": "Säilytysjärjestelmä",
+    },
+    {
+        "identifier": "ArchivingSystem",
+        "name": "Arkistointijärjestelmä",
     },
     {
         "identifier": "Subject",

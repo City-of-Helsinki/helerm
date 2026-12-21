@@ -27,6 +27,7 @@ class Record(StructuralElement):
     _attribute_validations = {
         "allowed": (
             "AdditionalInformation",
+            "ArchivingSystem",
             "DataGroup",
             "DisposePreviousVersions",
             "InformationSystem",
@@ -34,6 +35,7 @@ class Record(StructuralElement):
             "PublicityClass",
             "PublicityClassChange",
             "RecordType",
+            "RegistrationSystem",
             "Restriction.ProtectionLevel",
             "Restriction.SecurityClass",
             "Restriction.SecurityPeriodStart",
@@ -49,6 +51,7 @@ class Record(StructuralElement):
             "StorageAccountable",
             "StorageLocation",
             "StorageOrder",
+            "StorageSystem",
             "Subject.Scheme",
             "Subject",
             "TypeSpecifier",
