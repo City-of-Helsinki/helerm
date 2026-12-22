@@ -2,7 +2,7 @@ import pytest
 from django.core.management import call_command
 from rest_framework.reverse import reverse
 
-from metarecord.models import Action, Attribute, Function, Phase, Record
+from metarecord.models import Action, Attribute, Classification, Function, Phase, Record
 from metarecord.models.predefined_attributes import SYSTEM_FIELD_IDENTIFIERS
 
 ATTRIBUTE_LIST_URL = reverse("attribute-list")
@@ -19,6 +19,10 @@ SYSTEM_FIELD_LEVEL_CASES = [
     for identifier, levels in SYSTEM_FIELD_LEVELS.items()
     for level in levels
 ]
+SYSTEM_SELECTIONS = (
+    {"key": "SYS-1", "name": "System one", "logical_name": "Logical one"},
+    {"key": "SYS-2", "name": "System two", "logical_name": "Logical two"},
+)
 SYSTEM_FIELD_VALUES = (
     pytest.param(
         [{"key": "SYS-1", "name": "System one", "logical_name": "Logical one"}],
@@ -66,6 +70,14 @@ def _set_only_system_attribute(
     for element_level, element in elements.items():
         element.attributes = {identifier: value} if element_level == level else {}
         element.save(update_fields=("attributes",))
+
+
+def _system_field_attributes(level):
+    return {
+        identifier: [dict(system) for system in SYSTEM_SELECTIONS]
+        for identifier, levels in SYSTEM_FIELD_LEVELS.items()
+        if level in levels
+    }
 
 
 def _contains_attribute_error(errors, identifier):
@@ -339,3 +351,128 @@ def test_empty_system_field_lists_are_removed_on_save(
     element.refresh_from_db()
 
     assert identifier not in element.attributes
+
+
+@pytest.mark.django_db
+def test_system_field_selections_are_saved_and_returned_in_order(
+    system_field_review_context, super_user_api_client, classification_2
+):
+    attributes = {
+        identifier: [dict(system) for system in SYSTEM_SELECTIONS]
+        for identifier in SYSTEM_FIELD_IDENTIFIERS
+    }
+    response = super_user_api_client.post(
+        FUNCTION_LIST_URL,
+        data={
+            "classification": {
+                "id": classification_2.uuid.hex,
+                "version": classification_2.version,
+            },
+            "attributes": attributes,
+            "phases": [],
+        },
+        format="json",
+    )
+
+    assert response.status_code == 201, response.data
+    function = Function.objects.get(classification=classification_2)
+    read_response = super_user_api_client.get(_function_detail_url(function))
+
+    assert read_response.status_code == 200
+    read_attributes = read_response.data["attributes"]
+    expected_selections = [dict(system) for system in SYSTEM_SELECTIONS]
+    for identifier in SYSTEM_FIELD_IDENTIFIERS:
+        assert read_attributes[identifier] == expected_selections
+    assert {
+        read_attributes[identifier][0]["key"] for identifier in SYSTEM_FIELD_IDENTIFIERS
+    } == {"SYS-1"}
+
+
+@pytest.mark.django_db
+def test_system_field_selections_survive_new_classification_version_copy(
+    system_field_review_context,
+    super_user_api_client,
+    classification,
+    function,
+    phase,
+    action,
+    record,
+):
+    elements = {
+        "function": function,
+        "phase": phase,
+        "action": action,
+        "record": record,
+    }
+    expected_attributes = {}
+    for level, element in elements.items():
+        system_attributes = _system_field_attributes(level)
+        element.attributes.update(system_attributes)
+        element.save(update_fields=("attributes",))
+        expected_attributes[level] = {
+            identifier: element.attributes[identifier]
+            for identifier in system_attributes
+        }
+
+    classification_v2 = Classification.objects.create(
+        uuid=classification.uuid,
+        title="test classification v2",
+        code=classification.code,
+        function_allowed=classification.function_allowed,
+    )
+    response = super_user_api_client.post(
+        FUNCTION_LIST_URL,
+        data={
+            "classification": {
+                "id": classification_v2.uuid.hex,
+                "version": classification_v2.version,
+            }
+        },
+        format="json",
+    )
+
+    assert response.status_code == 201, response.data
+    copied_function = Function.objects.get(classification=classification_v2)
+    copied_phase = copied_function.phases.get(index=phase.index)
+    copied_action = copied_phase.actions.get(index=action.index)
+    copied_record = copied_action.records.get(index=record.index)
+    copied_elements = {
+        "function": copied_function,
+        "phase": copied_phase,
+        "action": copied_action,
+        "record": copied_record,
+    }
+
+    for level, element in copied_elements.items():
+        assert {
+            identifier: element.attributes[identifier]
+            for identifier in expected_attributes[level]
+        } == expected_attributes[level]
+
+    read_response = super_user_api_client.get(_function_detail_url(copied_function))
+    assert read_response.status_code == 200
+    read_function = read_response.data
+    assert {
+        identifier: read_function["attributes"][identifier]
+        for identifier in expected_attributes["function"]
+    } == expected_attributes["function"]
+    assert len(read_function["phases"]) == 1
+    phase_data = read_function["phases"][0]
+    assert {
+        identifier: phase_data["attributes"][identifier]
+        for identifier in expected_attributes["phase"]
+    } == expected_attributes["phase"]
+
+    assert len(phase_data["actions"]) == 1
+    action_data = phase_data["actions"][0]
+    assert {
+        identifier: action_data["attributes"][identifier]
+        for identifier in expected_attributes["action"]
+    } == expected_attributes["action"]
+
+    assert len(action_data["records"]) == 1
+    record_data = action_data["records"][0]
+    assert {
+        identifier: record_data["attributes"][identifier]
+        for identifier in expected_attributes["record"]
+    } == expected_attributes["record"]
