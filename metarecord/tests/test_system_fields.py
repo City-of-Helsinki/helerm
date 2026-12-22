@@ -476,3 +476,120 @@ def test_system_field_selections_survive_new_classification_version_copy(
         identifier: record_data["attributes"][identifier]
         for identifier in expected_attributes["record"]
     } == expected_attributes["record"]
+
+
+def _assert_system_field_visibility(attributes, level, authenticated):
+    expected = _system_field_attributes(level)
+    if authenticated:
+        assert {
+            identifier: attributes[identifier] for identifier in expected
+        } == expected
+    else:
+        assert not expected.keys() & attributes.keys()
+
+
+def _assert_nested_system_field_visibility(data, authenticated):
+    _assert_system_field_visibility(data["attributes"], "function", authenticated)
+    assert len(data["phases"]) == 1
+    phase_data = data["phases"][0]
+    _assert_system_field_visibility(phase_data["attributes"], "phase", authenticated)
+    assert len(phase_data["actions"]) == 1
+    action_data = phase_data["actions"][0]
+    _assert_system_field_visibility(action_data["attributes"], "action", authenticated)
+    assert len(action_data["records"]) == 1
+    record_data = action_data["records"][0]
+    _assert_system_field_visibility(record_data["attributes"], "record", authenticated)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("authenticated", (False, True))
+def test_system_fields_are_hidden_only_from_unauthenticated_api_responses(
+    api_client,
+    user_api_client,
+    function,
+    phase,
+    action,
+    record,
+    classification,
+    template,
+    authenticated,
+):
+    client = user_api_client if authenticated else api_client
+    assert not user_api_client.user.has_perm(Function.CAN_EDIT)
+
+    function.state = Function.APPROVED
+    function.attributes = _system_field_attributes("function")
+    function.save(update_fields=("state", "attributes"))
+    phase.attributes = _system_field_attributes("phase")
+    phase.save(update_fields=("attributes",))
+    action.attributes = _system_field_attributes("action")
+    action.save(update_fields=("attributes",))
+    record.attributes = _system_field_attributes("record")
+    record.save(update_fields=("attributes",))
+    template.attributes = _system_field_attributes("function")
+    template.save(update_fields=("attributes",))
+
+    function_list = client.get(FUNCTION_LIST_URL)
+    assert function_list.status_code == 200
+    function_list_data = next(
+        item
+        for item in function_list.data["results"]
+        if item["id"] == function.uuid.hex
+    )
+    _assert_system_field_visibility(
+        function_list_data["attributes"], "function", authenticated
+    )
+
+    function_detail = client.get(_function_detail_url(function))
+    assert function_detail.status_code == 200
+    _assert_nested_system_field_visibility(function_detail.data, authenticated)
+
+    record_detail = client.get(reverse("record-detail", kwargs={"uuid": record.uuid}))
+    assert record_detail.status_code == 200
+    _assert_system_field_visibility(
+        record_detail.data["attributes"], "record", authenticated
+    )
+
+    classification_detail_url = reverse(
+        "classification-detail", kwargs={"uuid": classification.uuid}
+    )
+    classification_detail = client.get(classification_detail_url)
+    assert classification_detail.status_code == 200
+    _assert_system_field_visibility(
+        classification_detail.data["function_attributes"], "function", authenticated
+    )
+
+    related_classification = client.get(
+        classification_detail_url, {"include_related": "true"}
+    )
+    assert related_classification.status_code == 200
+    _assert_system_field_visibility(
+        related_classification.data["function_attributes"], "function", authenticated
+    )
+    assert len(related_classification.data["phases"]) == 1
+    _assert_nested_system_field_visibility(
+        {
+            "attributes": related_classification.data["function_attributes"],
+            "phases": related_classification.data["phases"],
+        },
+        authenticated,
+    )
+
+    template_list = client.get(reverse("template-list"))
+    assert template_list.status_code == 200
+    template_list_data = next(
+        item
+        for item in template_list.data["results"]
+        if item["id"] == template.uuid.hex
+    )
+    _assert_system_field_visibility(
+        template_list_data["attributes"], "function", authenticated
+    )
+
+    template_detail = client.get(
+        reverse("template-detail", kwargs={"uuid": template.uuid})
+    )
+    assert template_detail.status_code == 200
+    _assert_system_field_visibility(
+        template_detail.data["attributes"], "function", authenticated
+    )

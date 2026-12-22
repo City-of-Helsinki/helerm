@@ -6,6 +6,7 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers, viewsets
 
 from metarecord.models import Classification, Function
+from metarecord.models.predefined_attributes import HIDDEN_ATTRIBUTE_IDENTIFIERS
 from metarecord.views.base import ClassificationRelationSerializer
 from metarecord.views.function import PhaseSerializer
 
@@ -155,8 +156,12 @@ class ClassificationSerializer(serializers.ModelSerializer):
             if not request.user.is_authenticated:
                 data.pop("description_internal", None)
                 data.pop("additional_information", None)
-                if "function_attributes" in data and data["function_attributes"]:
-                    data["function_attributes"].pop("InformationSystem", None)
+                if function_attributes := data.get("function_attributes"):
+                    data["function_attributes"] = {
+                        identifier: value
+                        for identifier, value in function_attributes.items()
+                        if identifier not in HIDDEN_ATTRIBUTE_IDENTIFIERS
+                    }
 
         return data
 
