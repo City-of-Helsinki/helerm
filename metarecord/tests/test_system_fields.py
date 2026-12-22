@@ -44,15 +44,43 @@ def test_system_field_schemas_include_fields_on_allowed_levels(api_client):
     response = api_client.get(ATTRIBUTE_SCHEMAS_URL)
 
     assert response.status_code == 200
+    expected_system_schema = {
+        "type": "array",
+        "items": {
+            "type": "object",
+            "properties": {
+                "key": {"type": "string"},
+                "name": {"type": "string"},
+                "logical_name": {"type": "string"},
+            },
+            "required": ["key", "name", "logical_name"],
+            "additionalProperties": False,
+        },
+    }
+    expected_information_system_schema = {
+        "anyOf": [
+            {"type": "string"},
+            {"type": "array", "items": {"type": "string"}},
+        ]
+    }
+
     for level in ("function", "phase", "action", "record"):
         properties = response.data[level]["properties"]
-        assert "RegistrationSystem" in properties
-        assert "StorageSystem" in properties
+        assert properties["RegistrationSystem"] == expected_system_schema
+        assert properties["StorageSystem"] == expected_system_schema
+        assert properties["InformationSystem"] == expected_information_system_schema
+        assert properties["AdditionalInformation"] == {"type": "string"}
 
-    assert "ArchivingSystem" in response.data["function"]["properties"]
+    assert (
+        response.data["function"]["properties"]["ArchivingSystem"]
+        == expected_system_schema
+    )
     assert "ArchivingSystem" not in response.data["phase"]["properties"]
     assert "ArchivingSystem" not in response.data["action"]["properties"]
-    assert "ArchivingSystem" in response.data["record"]["properties"]
+    assert (
+        response.data["record"]["properties"]["ArchivingSystem"]
+        == expected_system_schema
+    )
 
 
 @pytest.mark.django_db

@@ -913,12 +913,27 @@ components:
 
         An attribute cannot have empty or null value, in that case the whole field is omitted from the dict.
 
+        RegistrationSystem, StorageSystem and ArchivingSystem contain arrays of
+        objects. Each object has string properties key, name and logical_name;
+        logical_name may be empty.
+
         Example:
         {
+          "RegistrationSystem": [
+            {
+              "key": "SYS-0001234",
+              "name": "Aico",
+              "logical_name": "Taloushallinnon järjestelmä"
+            }
+          ],
           "StorageOrder": "Säilytetään sähköisesti",
           "PersonalData": "Sisältää henkilötietoja"
         }
       example:
+        RegistrationSystem:
+          - key: SYS-0001234
+            name: Aico
+            logical_name: Taloushallinnon järjestelmä
         StorageOrder: Säilytetään sähköisesti
         PersonalData: Sisältää henkilötietoja
       additionalProperties: true
@@ -931,6 +946,22 @@ components:
             type: string
           InformationSystem:
             type: string
+          RegistrationSystem:
+            type: array
+            items:
+              type: object
+              properties:
+                key:
+                  type: string
+                name:
+                  type: string
+                logical_name:
+                  type: string
+              required:
+                - key
+                - name
+                - logical_name
+              additionalProperties: false
           AdditionalInformation:
             type: string
           TypeSpecifier:
