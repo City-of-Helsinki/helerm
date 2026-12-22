@@ -191,7 +191,15 @@ class StructuralElement(TimeStampedModel):
             self._modified_by = self.modified_by.get_full_name()
 
         for key, value in self.attributes.copy().items():
-            if value in ("", None):
+            if (
+                value is None
+                or value == ""
+                or (
+                    key in SYSTEM_FIELD_IDENTIFIERS
+                    and isinstance(value, list)
+                    and not value
+                )
+            ):
                 del self.attributes[key]
 
         super().save(*args, **kwargs)

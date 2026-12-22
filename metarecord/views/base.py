@@ -5,8 +5,34 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework import exceptions, serializers
 
 from metarecord.models import Attribute, Classification, StructuralElement
+from metarecord.models.predefined_attributes import SYSTEM_FIELD_IDENTIFIERS
 
 REQUIRED_ATTRIBUTE_ERROR_MESSAGE = _("This attribute is required.")
+SYSTEM_FIELD_PROPERTIES = frozenset({"key", "name", "logical_name"})
+
+
+def _validate_system_field_value(value):
+    if not isinstance(value, list) or not value:
+        return _("Value must be a non-empty list.")
+
+    for system in value:
+        if not isinstance(system, dict):
+            return _("Each list item must be an object.")
+        if set(system) != SYSTEM_FIELD_PROPERTIES:
+            return _(
+                'Each object must contain exactly "key", "name" and "logical_name".'
+            )
+        if any(
+            not isinstance(system[property_name], str)
+            for property_name in SYSTEM_FIELD_PROPERTIES
+        ):
+            return _("Each system property must be text.")
+        if not system["key"]:
+            return _("System key must not be empty.")
+        if not system["name"]:
+            return _("System name must not be empty.")
+
+    return None
 
 
 class BaseModelSerializer(serializers.ModelSerializer):
@@ -154,6 +180,12 @@ class StructuralElementSerializer(serializers.ModelSerializer):
                 or attribute in disallowed_attributes
             ):
                 attribute_errors[attribute].append(_("This attribute isn't allowed."))
+                continue
+
+            if attribute in SYSTEM_FIELD_IDENTIFIERS:
+                error = _validate_system_field_value(value)
+                if error is not None:
+                    attribute_errors[attribute].append(error)
                 continue
 
             if isinstance(value, list) and attribute not in multivalued_attributes:

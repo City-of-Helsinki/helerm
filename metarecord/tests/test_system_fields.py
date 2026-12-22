@@ -2,11 +2,82 @@ import pytest
 from django.core.management import call_command
 from rest_framework.reverse import reverse
 
-from metarecord.models import Attribute
+from metarecord.models import Action, Attribute, Function, Phase, Record
 from metarecord.models.predefined_attributes import SYSTEM_FIELD_IDENTIFIERS
 
 ATTRIBUTE_LIST_URL = reverse("attribute-list")
 ATTRIBUTE_SCHEMAS_URL = reverse("attribute-schemas")
+FUNCTION_LIST_URL = reverse("function-list")
+
+SYSTEM_FIELD_LEVELS = {
+    SYSTEM_FIELD_IDENTIFIERS[0]: ("function", "phase", "action", "record"),
+    SYSTEM_FIELD_IDENTIFIERS[1]: ("function", "phase", "action", "record"),
+    SYSTEM_FIELD_IDENTIFIERS[2]: ("function", "record"),
+}
+SYSTEM_FIELD_LEVEL_CASES = [
+    (identifier, level)
+    for identifier, levels in SYSTEM_FIELD_LEVELS.items()
+    for level in levels
+]
+SYSTEM_FIELD_VALUES = (
+    pytest.param(
+        [{"key": "SYS-1", "name": "System one", "logical_name": "Logical one"}],
+        id="one-system",
+    ),
+    pytest.param(
+        [
+            {"key": "SYS-1", "name": "System one", "logical_name": "Logical one"},
+            {"key": "SYS-2", "name": "System two", "logical_name": "Logical two"},
+        ],
+        id="several-systems",
+    ),
+    pytest.param(
+        [{"key": "SYS-1", "name": "System one", "logical_name": ""}],
+        id="empty-logical-name",
+    ),
+)
+
+
+@pytest.fixture
+def system_field_review_context(monkeypatch):
+    call_command("create_attributes")
+    for model in (Function, Phase, Action, Record):
+        monkeypatch.setitem(model._attribute_validations, "required", ())
+        monkeypatch.setitem(model._attribute_validations, "conditionally_required", {})
+        monkeypatch.setitem(
+            model._attribute_validations, "conditionally_disallowed", {}
+        )
+        monkeypatch.setitem(model._attribute_validations, "all_or_none", ())
+
+
+def _function_detail_url(function):
+    return reverse("function-detail", kwargs={"uuid": function.uuid})
+
+
+def _set_only_system_attribute(
+    function, phase, action, record, level, identifier, value
+):
+    elements = {
+        "function": function,
+        "phase": phase,
+        "action": action,
+        "record": record,
+    }
+    for element_level, element in elements.items():
+        element.attributes = {identifier: value} if element_level == level else {}
+        element.save(update_fields=("attributes",))
+
+
+def _contains_attribute_error(errors, identifier):
+    if isinstance(errors, dict):
+        if identifier in errors.get("attributes", {}):
+            return True
+        return any(
+            _contains_attribute_error(value, identifier) for value in errors.values()
+        )
+    if isinstance(errors, (list, tuple)):
+        return any(_contains_attribute_error(value, identifier) for value in errors)
+    return False
 
 
 @pytest.mark.django_db
@@ -101,3 +172,170 @@ def test_create_attributes_adds_missing_system_fields_and_preserves_existing():
             "identifier", flat=True
         )
     ) == set(SYSTEM_FIELD_IDENTIFIERS)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(("identifier", "level"), SYSTEM_FIELD_LEVEL_CASES)
+@pytest.mark.parametrize("value", SYSTEM_FIELD_VALUES)
+def test_system_fields_accept_selected_systems_on_allowed_levels(
+    system_field_review_context,
+    super_user_api_client,
+    function,
+    phase,
+    action,
+    record,
+    identifier,
+    level,
+    value,
+):
+    _set_only_system_attribute(
+        function, phase, action, record, level, identifier, value
+    )
+
+    response = super_user_api_client.patch(
+        _function_detail_url(function),
+        data={"state": Function.SENT_FOR_REVIEW},
+        format="json",
+    )
+
+    assert response.status_code == 200, response.data
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("value", "expected_error"),
+    [
+        pytest.param("plain text", "Value must be a non-empty list.", id="plain-text"),
+        pytest.param(
+            {"key": "SYS-1", "name": "System one", "logical_name": ""},
+            "Value must be a non-empty list.",
+            id="single-object",
+        ),
+        pytest.param(
+            [{"key": "SYS-1", "name": "System one"}],
+            'Each object must contain exactly "key", "name" and "logical_name".',
+            id="missing-property",
+        ),
+        pytest.param(
+            [
+                {
+                    "key": "SYS-1",
+                    "name": "System one",
+                    "logical_name": "",
+                    "extra": "not allowed",
+                }
+            ],
+            'Each object must contain exactly "key", "name" and "logical_name".',
+            id="extra-property",
+        ),
+        pytest.param(
+            [{"key": 1, "name": "System one", "logical_name": ""}],
+            "Each system property must be text.",
+            id="non-text-property",
+        ),
+        pytest.param(
+            [{"key": "", "name": "System one", "logical_name": ""}],
+            "System key must not be empty.",
+            id="empty-key",
+        ),
+        pytest.param(
+            [{"key": "SYS-1", "name": "", "logical_name": ""}],
+            "System name must not be empty.",
+            id="empty-name",
+        ),
+    ],
+)
+def test_invalid_system_field_values_are_rejected_when_sent_for_review(
+    system_field_review_context,
+    super_user_api_client,
+    function,
+    phase,
+    action,
+    record,
+    value,
+    expected_error,
+):
+    identifier = SYSTEM_FIELD_IDENTIFIERS[0]
+    _set_only_system_attribute(
+        function, phase, action, record, "function", identifier, value
+    )
+
+    response = super_user_api_client.patch(
+        _function_detail_url(function),
+        data={"state": Function.SENT_FOR_REVIEW},
+        format="json",
+    )
+
+    assert response.status_code == 400
+    assert response.data["attributes"][identifier] == [expected_error]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("level", ("phase", "action"))
+def test_archiving_system_is_rejected_on_disallowed_levels(
+    system_field_review_context,
+    super_user_api_client,
+    function,
+    phase,
+    action,
+    record,
+    level,
+):
+    identifier = SYSTEM_FIELD_IDENTIFIERS[2]
+    value = [{"key": "SYS-1", "name": "System one", "logical_name": ""}]
+    _set_only_system_attribute(
+        function, phase, action, record, level, identifier, value
+    )
+
+    response = super_user_api_client.patch(
+        _function_detail_url(function),
+        data={"state": Function.SENT_FOR_REVIEW},
+        format="json",
+    )
+
+    assert response.status_code == 400
+    assert _contains_attribute_error(response.data, identifier)
+
+
+@pytest.mark.django_db
+def test_draft_can_be_saved_with_plain_text_in_system_field(
+    system_field_review_context,
+    super_user_api_client,
+    classification_2,
+):
+    response = super_user_api_client.post(
+        FUNCTION_LIST_URL,
+        data={
+            "classification": {
+                "id": classification_2.uuid.hex,
+                "version": classification_2.version,
+            },
+            "attributes": {SYSTEM_FIELD_IDENTIFIERS[0]: "legacy draft text"},
+            "phases": [],
+        },
+        format="json",
+    )
+
+    assert response.status_code == 201, response.data
+    assert (
+        response.data["attributes"][SYSTEM_FIELD_IDENTIFIERS[0]] == "legacy draft text"
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("level", ("function", "phase", "action", "record"))
+@pytest.mark.parametrize("identifier", SYSTEM_FIELD_IDENTIFIERS)
+def test_empty_system_field_lists_are_removed_on_save(
+    function, phase, action, record, level, identifier
+):
+    element = {
+        "function": function,
+        "phase": phase,
+        "action": action,
+        "record": record,
+    }[level]
+    element.attributes = {identifier: []}
+    element.save(update_fields=("attributes",))
+    element.refresh_from_db()
+
+    assert identifier not in element.attributes
