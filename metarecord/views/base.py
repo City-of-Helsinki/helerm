@@ -5,7 +5,10 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework import exceptions, serializers
 
 from metarecord.models import Attribute, Classification, StructuralElement
-from metarecord.models.predefined_attributes import SYSTEM_FIELD_IDENTIFIERS
+from metarecord.models.predefined_attributes import (
+    HIDDEN_ATTRIBUTE_IDENTIFIERS,
+    SYSTEM_FIELD_IDENTIFIERS,
+)
 
 REQUIRED_ATTRIBUTE_ERROR_MESSAGE = _("This attribute is required.")
 SYSTEM_FIELD_PROPERTIES = frozenset({"key", "name", "logical_name"})
@@ -63,12 +66,9 @@ class StructuralElementSerializer(serializers.ModelSerializer):
     def to_representation(self, obj):
         ret = super().to_representation(obj)
         user = self.context["request"].user
-        if (
-            not user.is_authenticated
-            and (attributes := ret.get("attributes", {}))
-            and "InformationSystem" in attributes
-        ):
-            attributes.pop("InformationSystem", None)
+        if not user.is_authenticated and (attributes := ret.get("attributes", {})):
+            for identifier in HIDDEN_ATTRIBUTE_IDENTIFIERS:
+                attributes.pop(identifier, None)
 
         return ret
 
