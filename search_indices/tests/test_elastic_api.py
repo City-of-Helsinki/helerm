@@ -1,7 +1,13 @@
+from copy import deepcopy
+
 import pytest
+from django.core.management import call_command
 from rest_framework.reverse import reverse
 
-from metarecord.models import Phase, Record
+from metarecord.models import Action, Function, Phase, Record
+from metarecord.models.predefined_attributes import HIDDEN_ATTRIBUTE_IDENTIFIERS
+from search_indices.documents import RecordDocument
+from search_indices.serializers.utils import is_hidden_attribute_key
 
 ACTION_LIST_URL = reverse("action_search-list")
 ALL_LIST_URL = reverse("all_search-list")
@@ -9,6 +15,38 @@ CLASSIFICATION_LIST_URL = reverse("classification_search-list")
 FUNCTION_LIST_URL = reverse("function_search-list")
 PHASE_LIST_URL = reverse("phase_search-list")
 RECORD_LIST_URL = reverse("record_search-list")
+ATTRIBUTE_SCHEMAS_URL = reverse("attribute-schemas")
+ATTRIBUTE_LEVEL_LIST_URLS = (
+    FUNCTION_LIST_URL,
+    PHASE_LIST_URL,
+    ACTION_LIST_URL,
+    RECORD_LIST_URL,
+)
+
+ATTRIBUTE_VALIDATION_MODELS = (Function, Phase, Action, Record)
+SYSTEM_FIELD_IDENTIFIERS = HIDDEN_ATTRIBUTE_IDENTIFIERS[1:]
+
+
+@pytest.fixture
+def isolated_attribute_validations(monkeypatch):
+    for model in ATTRIBUTE_VALIDATION_MODELS:
+        monkeypatch.setattr(
+            model, "_attribute_validations", deepcopy(model._attribute_validations)
+        )
+
+
+@pytest.fixture
+def system_field_review_context(isolated_attribute_validations):
+    call_command("create_attributes")
+    for model in ATTRIBUTE_VALIDATION_MODELS:
+        model._attribute_validations.update(
+            {
+                "required": (),
+                "conditionally_required": {},
+                "conditionally_disallowed": {},
+                "all_or_none": (),
+            }
+        )
 
 
 @pytest.mark.django_db
@@ -122,6 +160,63 @@ class TestListFilters:
         assert len(results) == 1
         assert record.uuid.hex in uuids
         assert record_2.uuid.hex not in uuids
+
+
+@pytest.mark.django_db
+def test_unauthenticated_search_does_not_change_attribute_validation_rules_or_schemas(
+    api_client, function, isolated_attribute_validations
+):
+    call_command("create_attributes")
+    rules_before = {
+        model: deepcopy(model._attribute_validations)
+        for model in ATTRIBUTE_VALIDATION_MODELS
+    }
+    schemas_response = api_client.get(ATTRIBUTE_SCHEMAS_URL)
+    assert schemas_response.status_code == 200
+    schemas_before = schemas_response.data
+
+    for url in ATTRIBUTE_LEVEL_LIST_URLS:
+        response = api_client.get(url)
+        assert response.status_code == 200, url
+
+    assert {
+        model: model._attribute_validations for model in ATTRIBUTE_VALIDATION_MODELS
+    } == rules_before
+
+    schemas_response = api_client.get(ATTRIBUTE_SCHEMAS_URL)
+    assert schemas_response.status_code == 200
+    assert schemas_response.data == schemas_before
+
+
+@pytest.mark.django_db
+def test_authenticated_user_can_send_system_fields_for_review_after_anonymous_search(
+    api_client,
+    super_user_api_client,
+    function,
+    system_field_review_context,
+):
+    for url in ATTRIBUTE_LEVEL_LIST_URLS:
+        response = api_client.get(url)
+        assert response.status_code == 200, url
+
+    system = {
+        "key": "SYS-1",
+        "name": "System one",
+        "logical_name": "Logical one",
+    }
+    function.attributes = {
+        "InformationSystem": "Legacy system",
+        **{identifier: [dict(system)] for identifier in SYSTEM_FIELD_IDENTIFIERS},
+    }
+    function.save()
+
+    response = super_user_api_client.patch(
+        reverse("function-detail", kwargs={"uuid": function.uuid}),
+        data={"state": Function.SENT_FOR_REVIEW},
+        format="json",
+    )
+
+    assert response.status_code == 200, response.data
 
 
 @pytest.mark.django_db
@@ -496,3 +591,66 @@ class TestInformationSystemInFacets:
 
         assert response.status_code == 200
         assert "informationsystem" not in "".join([key.lower() for key in facets])
+
+
+@pytest.mark.django_db
+def test_unauthenticated_search_hides_fields_with_finnish_prefix(
+    api_client, record, record_2, isolated_attribute_validations, monkeypatch
+):
+    monkeypatch.setattr(Record._meta, "verbose_name", "asiakirja")
+    system = {
+        "key": "SYS-1",
+        "name": "Secret system",
+        "logical_name": "Secret logical name",
+    }
+    record.attributes = {
+        "AdditionalInformation": "searchmarker",
+        "InformationSystem": "secret legacy system",
+        **{identifier: [dict(system)] for identifier in SYSTEM_FIELD_IDENTIFIERS},
+    }
+    record.save()
+    record_2.attributes = {"AdditionalInformation": "searchmarker"}
+    record_2.save()
+
+    indexed_attributes = RecordDocument().prepare_attributes(record)
+    assert all(
+        f"asiakirja_{identifier}" in indexed_attributes
+        for identifier in HIDDEN_ATTRIBUTE_IDENTIFIERS
+    )
+    RecordDocument().update(record)
+    RecordDocument().update(record_2)
+    RecordDocument._index.refresh()
+
+    response = api_client.get(RECORD_LIST_URL, HTTP_ACCEPT_LANGUAGE="fi")
+
+    assert response.status_code == 200
+    results = response.data["results"] if "results" in response.data else response.data
+    result_ids = {result["id"] for result in results}
+    assert {record.uuid.hex, record_2.uuid.hex}.issubset(result_ids)
+
+    record_result = next(
+        result for result in results if result["id"] == record.uuid.hex
+    )
+    assert not any(is_hidden_attribute_key(key) for key in record_result["attributes"])
+
+    facets = response.data.get("facets", response.data)
+    assert not any(is_hidden_attribute_key(key) for key in facets)
+
+    filter_values = {
+        "InformationSystem": "secret legacy system",
+        **{identifier: str([system]) for identifier in SYSTEM_FIELD_IDENTIFIERS},
+    }
+    for identifier, value in filter_values.items():
+        filtered_response = api_client.get(
+            RECORD_LIST_URL,
+            {f"asiakirja_{identifier}": value},
+            HTTP_ACCEPT_LANGUAGE="fi",
+        )
+
+        assert filtered_response.status_code == 200
+        filtered_results = (
+            filtered_response.data["results"]
+            if "results" in filtered_response.data
+            else filtered_response.data
+        )
+        assert {result["id"] for result in filtered_results} == result_ids

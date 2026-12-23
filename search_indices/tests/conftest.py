@@ -10,7 +10,12 @@ from pytest import fixture
 from rest_framework.test import APIClient
 
 from metarecord.models import Action, Classification, Function, Phase, Record
-from metarecord.tests.conftest import user, user_api_client  # noqa
+from metarecord.tests.conftest import (
+    super_user,  # noqa: F401
+    super_user_api_client,  # noqa: F401
+    user,  # noqa: F401
+    user_api_client,  # noqa: F401
+)
 from search_indices.documents import (
     ActionDocument,
     ClassificationDocument,

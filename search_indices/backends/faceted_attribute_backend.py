@@ -11,6 +11,7 @@ from search_indices.documents import (
     PhaseDocument,
     RecordDocument,
 )
+from search_indices.serializers.utils import is_hidden_attribute_key
 
 DOCUMENT_TYPES = [
     ActionDocument,
@@ -27,32 +28,27 @@ class FacetedAttributeBackend(BaseFilterBackend, FilterBackendMixin):
 
     @staticmethod
     def get_attributes(
-        documents: list[type[Document]] = None, *, exclude_information_system=False
+        documents: list[type[Document]] = None, *, exclude_hidden_attributes=False
     ) -> list:
         if not documents:
             documents = DOCUMENT_TYPES
         attrs = []
         for document in documents:
             model = document.Django.model
-            attributes = getattr(model, "_attribute_validations", None)
+            attribute_validations = getattr(model, "_attribute_validations", None)
 
-            if exclude_information_system and attributes:
-                attributes["allowed"] = tuple(
-                    attr
-                    for attr in attributes["allowed"]
-                    if attr.lower() != "informationsystem"
-                )
-                attributes["allow_values_outside_choices"] = tuple(
-                    attr
-                    for attr in attributes["allow_values_outside_choices"]
-                    if attr.lower() != "informationsystem"
-                )
-
-            if attributes:
-                attrs += [
+            if attribute_validations:
+                allowed_attributes = attribute_validations["allowed"]
+                if exclude_hidden_attributes:
+                    allowed_attributes = [
+                        attribute
+                        for attribute in allowed_attributes
+                        if not is_hidden_attribute_key(attribute)
+                    ]
+                attrs.extend(
                     f"{model._meta.verbose_name!s}_{attribute}"
-                    for attribute in attributes["allowed"]
-                ]
+                    for attribute in allowed_attributes
+                )
         return attrs
 
     def filter_queryset(
