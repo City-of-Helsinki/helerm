@@ -210,6 +210,146 @@ def _get_nested_attributes(changes):
             yield from _get_nested_attributes(children)
 
 
+def _changes_for_attribute(function, phase, action, record, level, identifier, value):
+    function_key = get_bulk_update_function_key(function)
+    changes = {function_key: {}}
+
+    if level == "function":
+        target = changes[function_key]
+    elif level == "phase":
+        target = (
+            changes[function_key]
+            .setdefault("phases", {})
+            .setdefault(phase.uuid.hex, {})
+        )
+    elif level == "action":
+        target = (
+            changes[function_key]
+            .setdefault("phases", {})
+            .setdefault(phase.uuid.hex, {})
+            .setdefault("actions", {})
+            .setdefault(action.uuid.hex, {})
+        )
+    else:
+        target = (
+            changes[function_key]
+            .setdefault("phases", {})
+            .setdefault(phase.uuid.hex, {})
+            .setdefault("actions", {})
+            .setdefault(action.uuid.hex, {})
+            .setdefault("records", {})
+            .setdefault(record.uuid.hex, {})
+        )
+
+    target["attributes"] = {identifier: value}
+    return changes
+
+
+@pytest.mark.parametrize("method", ("post", "put", "patch"))
+@pytest.mark.parametrize("identifier", SYSTEM_FIELD_IDENTIFIERS)
+@pytest.mark.parametrize("level", ("function", "phase", "action", "record"))
+@pytest.mark.parametrize(
+    "value",
+    (
+        pytest.param(
+            [{"key": "SYS-1", "name": "System one", "logical_name": ""}],
+            id="selected-system",
+        ),
+        pytest.param([], id="empty-value"),
+    ),
+)
+@pytest.mark.django_db
+def test_bulk_update_api_rejects_system_fields(
+    super_user_api_client,
+    bulk_update,
+    function,
+    phase,
+    action,
+    record,
+    method,
+    identifier,
+    level,
+    value,
+):
+    changes = _changes_for_attribute(
+        function, phase, action, record, level, identifier, value
+    )
+    count_before = BulkUpdate.objects.count()
+
+    if method == "post":
+        url = reverse("bulkupdate-list")
+        data = {
+            "description": "System field changes are not allowed",
+            "state": Function.DRAFT,
+            "changes": changes,
+        }
+        response = super_user_api_client.post(url, data, format="json")
+    else:
+        original_changes = {
+            get_bulk_update_function_key(function): {
+                "attributes": {"TypeSpecifier": "unchanged"}
+            }
+        }
+        bulk_update.changes = original_changes
+        bulk_update.save(update_fields=["changes"])
+        original_modified_at = bulk_update.modified_at
+        original_modified_by_id = bulk_update.modified_by_id
+        url = reverse("bulkupdate-detail", kwargs={"pk": bulk_update.pk})
+        data = {"changes": changes}
+        if method == "put":
+            data.update(
+                description=bulk_update.description,
+                state=bulk_update.state,
+            )
+        response = getattr(super_user_api_client, method)(url, data, format="json")
+
+    assert response.status_code == 400
+    assert identifier in str(response.data)
+    assert BulkUpdate.objects.count() == count_before
+
+    if method != "post":
+        bulk_update.refresh_from_db()
+        assert bulk_update.changes == original_changes
+        assert bulk_update.modified_at == original_modified_at
+        assert bulk_update.modified_by_id == original_modified_by_id
+
+
+@pytest.mark.parametrize("method", ("post", "put", "patch"))
+@pytest.mark.django_db
+def test_bulk_update_api_accepts_legacy_information_system(
+    super_user_api_client, bulk_update, function, phase, action, record, method
+):
+    changes = _changes_for_attribute(
+        function, phase, action, record, "function", "InformationSystem", "Legacy"
+    )
+
+    if method == "post":
+        response = super_user_api_client.post(
+            reverse("bulkupdate-list"),
+            {
+                "description": "Legacy field remains allowed",
+                "state": Function.DRAFT,
+                "changes": changes,
+            },
+            format="json",
+        )
+        assert response.status_code == 201
+        assert BulkUpdate.objects.get(pk=response.data["id"]).changes == changes
+    else:
+        url = reverse("bulkupdate-detail", kwargs={"pk": bulk_update.pk})
+        data = {"changes": changes}
+        if method == "put":
+            data.update(
+                description=bulk_update.description,
+                state=bulk_update.state,
+            )
+        response = getattr(super_user_api_client, method)(url, data, format="json")
+
+        assert response.status_code == 200
+        bulk_update.refresh_from_db()
+        assert bulk_update.changes == changes
+
+
 @pytest.mark.django_db
 def test_bulk_update_hides_system_fields_from_anonymous_users(
     api_client, user_api_client, function, phase, action, record
