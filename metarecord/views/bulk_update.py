@@ -1,3 +1,5 @@
+from copy import deepcopy
+
 from django.core.exceptions import ObjectDoesNotExist, PermissionDenied, ValidationError
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers, status, viewsets
@@ -6,6 +8,26 @@ from rest_framework.response import Response
 
 from metarecord.models import Function
 from metarecord.models.bulk_update import BulkUpdate
+from metarecord.models.predefined_attributes import HIDDEN_ATTRIBUTE_IDENTIFIERS
+
+
+def _remove_hidden_attributes(changes):
+    for change in changes.values():
+        if not isinstance(change, dict):
+            continue
+
+        attributes = change.get("attributes")
+        if isinstance(attributes, dict):
+            change["attributes"] = {
+                identifier: value
+                for identifier, value in attributes.items()
+                if identifier not in HIDDEN_ATTRIBUTE_IDENTIFIERS
+            }
+
+        for child_name in ("phases", "actions", "records"):
+            children = change.get(child_name)
+            if isinstance(children, dict):
+                _remove_hidden_attributes(children)
 
 
 def include_approved(request):
@@ -58,6 +80,17 @@ class BulkUpdateSerializer(serializers.ModelSerializer):
             return obj._modified_by or None
 
         return None
+
+    def to_representation(self, instance):
+        representation = super().to_representation(instance)
+        request = self.context.get("request")
+
+        if request and not request.user.is_authenticated:
+            changes = deepcopy(representation["changes"])
+            _remove_hidden_attributes(changes)
+            representation["changes"] = changes
+
+        return representation
 
     def create(self, validated_data):
         user = self.context["request"].user
