@@ -82,6 +82,6 @@ class BaseDocument(Document):
 
     def prepare_attributes(self, obj: Function) -> Optional[dict]:
         if hasattr(obj, "attributes"):
-            model_name = str(self.Django.model._meta.verbose_name)
+            model_name = self.Django.model._meta.model_name
             return prepare_attributes(obj, prefix=f"{model_name}_")
         return None

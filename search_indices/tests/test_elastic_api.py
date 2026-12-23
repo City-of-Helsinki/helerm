@@ -2,6 +2,7 @@ from copy import deepcopy
 
 import pytest
 from django.core.management import call_command
+from django.utils import translation
 from rest_framework.reverse import reverse
 
 from metarecord.models import Action, Function, Phase, Record
@@ -594,7 +595,7 @@ class TestInformationSystemInFacets:
 
 
 @pytest.mark.django_db
-def test_unauthenticated_search_hides_fields_with_finnish_prefix(
+def test_unauthenticated_search_hides_fields_when_verbose_name_is_translated(
     api_client, record, record_2, isolated_attribute_validations, monkeypatch
 ):
     monkeypatch.setattr(Record._meta, "verbose_name", "asiakirja")
@@ -614,7 +615,11 @@ def test_unauthenticated_search_hides_fields_with_finnish_prefix(
 
     indexed_attributes = RecordDocument().prepare_attributes(record)
     assert all(
-        f"asiakirja_{identifier}" in indexed_attributes
+        f"record_{identifier}" in indexed_attributes
+        for identifier in HIDDEN_ATTRIBUTE_IDENTIFIERS
+    )
+    assert all(
+        is_hidden_attribute_key(f"asiakirja_{identifier}")
         for identifier in HIDDEN_ATTRIBUTE_IDENTIFIERS
     )
     RecordDocument().update(record)
@@ -643,7 +648,7 @@ def test_unauthenticated_search_hides_fields_with_finnish_prefix(
     for identifier, value in filter_values.items():
         filtered_response = api_client.get(
             RECORD_LIST_URL,
-            {f"asiakirja_{identifier}": value},
+            {f"record_{identifier}": value},
             HTTP_ACCEPT_LANGUAGE="fi",
         )
 
@@ -654,3 +659,150 @@ def test_unauthenticated_search_hides_fields_with_finnish_prefix(
             else filtered_response.data
         )
         assert {result["id"] for result in filtered_results} == result_ids
+
+
+@pytest.mark.django_db
+class TestSystemFieldSearch:
+    def test_system_fields_are_indexed_and_searchable_by_name(
+        self, user_api_client, api_client, record, record_2
+    ):
+        system_fields = {
+            "RegistrationSystem": [
+                {
+                    "key": "SYS-REG-1",
+                    "name": "Registration System One",
+                    "logical_name": "Registration Logical Name",
+                },
+                {
+                    "key": "SYS-REG-2",
+                    "name": "Registration System With Several Words",
+                    "logical_name": "Another Logical Name",
+                },
+            ],
+            "StorageSystem": [
+                {
+                    "key": "SYS-STORE-1",
+                    "name": "Storage System",
+                    "logical_name": "Storage Logical Name",
+                }
+            ],
+            "ArchivingSystem": [
+                {
+                    "key": "SYS-ARCHIVE-1",
+                    "name": "Archiving System",
+                    "logical_name": "Archiving Logical Name",
+                }
+            ],
+        }
+        record.attributes = system_fields
+        with translation.override("fi"):
+            record.save()
+            indexed_attributes = RecordDocument().prepare_attributes(record)
+            RecordDocument().update(record)
+        expected_names = {
+            identifier: [system["name"] for system in systems]
+            for identifier, systems in system_fields.items()
+        }
+        assert all(
+            indexed_attributes[f"record_{identifier}"] == names
+            for identifier, names in expected_names.items()
+        )
+        assert not any(key.startswith("asiakirja_") for key in indexed_attributes)
+
+        RecordDocument().update(record_2)
+        RecordDocument._index.refresh()
+
+        for names in expected_names.values():
+            for name in names:
+                response = user_api_client.get(RECORD_LIST_URL, {"search": name})
+                assert response.status_code == 200
+                results = (
+                    response.data["results"]
+                    if "results" in response.data
+                    else response.data
+                )
+                assert record.uuid.hex in {result["id"] for result in results}
+
+        for identifier, names in expected_names.items():
+            response = user_api_client.get(
+                RECORD_LIST_URL,
+                {f"record_{identifier}": names[0]},
+                HTTP_ACCEPT_LANGUAGE="fi",
+            )
+            assert response.status_code == 200
+            results = (
+                response.data["results"]
+                if "results" in response.data
+                else response.data
+            )
+            assert record.uuid.hex in {result["id"] for result in results}
+            assert record_2.uuid.hex not in {result["id"] for result in results}
+
+        response = user_api_client.get(
+            RECORD_LIST_URL,
+            {"record_RegistrationSystem": "Registration System With Several Words"},
+        )
+        assert response.status_code == 200
+        results = (
+            response.data["results"] if "results" in response.data else response.data
+        )
+        assert record.uuid.hex in {result["id"] for result in results}
+
+        for invalid_value in (
+            "SYS-REG-1",
+            "Registration Logical Name",
+            "name",
+        ):
+            response = user_api_client.get(
+                RECORD_LIST_URL,
+                {"record_RegistrationSystem": invalid_value},
+            )
+            assert response.status_code == 200
+            results = (
+                response.data["results"]
+                if "results" in response.data
+                else response.data
+            )
+            assert record.uuid.hex not in {result["id"] for result in results}
+
+        response = user_api_client.get(RECORD_LIST_URL)
+        assert response.status_code == 200
+        facets = response.data["facets"]
+        for identifier, names in expected_names.items():
+            buckets = facets[f"_attribute_record_{identifier}"]["buckets"]
+            assert {bucket["key"] for bucket in buckets} >= set(names)
+
+        response = api_client.get(
+            RECORD_LIST_URL, {"search": "Registration System One"}
+        )
+        assert response.status_code == 200
+        results = (
+            response.data["results"] if "results" in response.data else response.data
+        )
+        assert record.uuid.hex not in {result["id"] for result in results}
+
+    def test_draft_plain_text_system_field_is_indexed_without_error(
+        self, user_api_client, record
+    ):
+        record.attributes = {"RegistrationSystem": "draft plain text system"}
+        record.save()
+
+        indexed_attributes = RecordDocument().prepare_attributes(record)
+        assert "record_RegistrationSystem" not in indexed_attributes
+
+        RecordDocument().update(record)
+        RecordDocument._index.refresh()
+
+        response = user_api_client.get(RECORD_LIST_URL)
+        assert response.status_code == 200
+        results = (
+            response.data["results"] if "results" in response.data else response.data
+        )
+        assert record.uuid.hex in {result["id"] for result in results}
+
+        response = user_api_client.get(RECORD_LIST_URL, {"search": "draft"})
+        assert response.status_code == 200
+        results = (
+            response.data["results"] if "results" in response.data else response.data
+        )
+        assert record.uuid.hex not in {result["id"] for result in results}

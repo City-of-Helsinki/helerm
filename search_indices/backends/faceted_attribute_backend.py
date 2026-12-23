@@ -46,7 +46,7 @@ class FacetedAttributeBackend(BaseFilterBackend, FilterBackendMixin):
                         if not is_hidden_attribute_key(attribute)
                     ]
                 attrs.extend(
-                    f"{model._meta.verbose_name!s}_{attribute}"
+                    f"{model._meta.model_name}_{attribute}"
                     for attribute in allowed_attributes
                 )
         return attrs
