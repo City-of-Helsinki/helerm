@@ -8,7 +8,10 @@ from rest_framework.response import Response
 
 from metarecord.models import Function
 from metarecord.models.bulk_update import BulkUpdate
-from metarecord.models.predefined_attributes import HIDDEN_ATTRIBUTE_IDENTIFIERS
+from metarecord.models.predefined_attributes import (
+    HIDDEN_ATTRIBUTE_IDENTIFIERS,
+    SYSTEM_FIELD_IDENTIFIERS,
+)
 
 
 def _remove_hidden_attributes(changes):
@@ -28,6 +31,27 @@ def _remove_hidden_attributes(changes):
             children = change.get(child_name)
             if isinstance(children, dict):
                 _remove_hidden_attributes(children)
+
+
+def _find_system_field(changes):
+    for change in changes.values():
+        if not isinstance(change, dict):
+            continue
+
+        attributes = change.get("attributes")
+        if isinstance(attributes, dict):
+            for identifier in SYSTEM_FIELD_IDENTIFIERS:
+                if identifier in attributes:
+                    return identifier
+
+        for child_name in ("phases", "actions", "records"):
+            children = change.get(child_name)
+            if isinstance(children, dict):
+                identifier = _find_system_field(children)
+                if identifier:
+                    return identifier
+
+    return None
 
 
 def include_approved(request):
@@ -50,6 +74,16 @@ class BulkUpdateSerializer(serializers.ModelSerializer):
         model = BulkUpdate
         ordering = ("created_at",)
         exclude = ("created_by",)
+
+    def validate_changes(self, changes):
+        identifier = _find_system_field(changes)
+        if identifier:
+            raise serializers.ValidationError(
+                _("System field %(field)s cannot be changed in bulk updates.")
+                % {"field": identifier}
+            )
+
+        return changes
 
     def get_fields(self):
         fields = super().get_fields()
