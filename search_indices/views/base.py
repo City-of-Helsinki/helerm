@@ -8,6 +8,7 @@ from django_elasticsearch_dsl_drf.viewsets import BaseDocumentViewSet
 
 from metarecord.pagination import ESRecordPagination
 from search_indices.backends.faceted_attribute_backend import FacetedAttributeBackend
+from search_indices.serializers.utils import is_hidden_attribute_key
 from search_indices.views.utils import populate_filter_fields_with_attributes
 
 
@@ -70,24 +71,21 @@ class BaseSearchDocumentViewSet(BaseDocumentViewSet):
     )
 
     def _filter_search_fields_for_unauthenticated(self):
-        search_fields = []
-        for field in self.search_fields:
-            if "InformationSystem" in field:
-                continue
-            search_fields.append(field)
-        self.search_fields = tuple(search_fields)
+        self.search_fields = tuple(
+            field for field in self.search_fields if not is_hidden_attribute_key(field)
+        )
 
     def initial(self, request, *args, **kwargs):
         if not request.user.is_authenticated:
-            # Restrict querying information system queries to authenticated users.
-            # The information system field contents are not public.
+            self.filter_fields = self.filter_fields.copy()
+            # System field contents are not public.
             self._filter_search_fields_for_unauthenticated()
             self.attributes = FacetedAttributeBackend.get_attributes(
                 [self.document] if self.document else [],
-                exclude_information_system=True,
+                exclude_hidden_attributes=True,
             )
             populate_filter_fields_with_attributes(
-                self.filter_fields, self.attributes, exclude_information_system=True
+                self.filter_fields, self.attributes, exclude_hidden_attributes=True
             )
 
         else:
