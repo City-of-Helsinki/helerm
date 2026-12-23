@@ -11,6 +11,7 @@ from django.utils.translation import gettext_lazy as _
 from .attribute import Attribute, AttributeValue
 from .attribute_validation import AttributeValidationRule
 from .base import TimeStampedModel
+from .predefined_attributes import SYSTEM_FIELD_IDENTIFIERS
 
 
 class StructuralElement(TimeStampedModel):
@@ -190,7 +191,15 @@ class StructuralElement(TimeStampedModel):
             self._modified_by = self.modified_by.get_full_name()
 
         for key, value in self.attributes.copy().items():
-            if value in ("", None):
+            if (
+                value is None
+                or value == ""
+                or (
+                    key in SYSTEM_FIELD_IDENTIFIERS
+                    and isinstance(value, list)
+                    and not value
+                )
+            ):
                 del self.attributes[key]
 
         super().save(*args, **kwargs)
@@ -243,12 +252,27 @@ def get_attribute_json_schema(**kwargs):  # noqa: C901
     properties = {}
 
     for attribute in allowed_attributes:
-        values = values_by_attribute[attribute.id]
-        attribute_type = {"enum": values} if values else {"type": "string"}
+        is_system_field = attribute.identifier in SYSTEM_FIELD_IDENTIFIERS
 
-        if not multivalued or attribute.identifier not in multivalued:
-            properties.update({attribute.identifier: attribute_type})
+        if is_system_field:
+            attribute_type = {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "key": {"type": "string"},
+                        "name": {"type": "string"},
+                        "logical_name": {"type": "string"},
+                    },
+                    "required": ["key", "name", "logical_name"],
+                    "additionalProperties": False,
+                },
+            }
         else:
+            values = values_by_attribute[attribute.id]
+            attribute_type = {"enum": values} if values else {"type": "string"}
+
+        if not is_system_field and multivalued and attribute.identifier in multivalued:
             properties.update(
                 {
                     attribute.identifier: {
@@ -259,6 +283,8 @@ def get_attribute_json_schema(**kwargs):  # noqa: C901
                     }
                 }
             )
+        else:
+            properties.update({attribute.identifier: attribute_type})
 
     schema = {
         "$schema": "https://json-schema.org/draft-04/schema",

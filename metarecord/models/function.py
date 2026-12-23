@@ -84,6 +84,7 @@ class Function(StructuralElement):
     _attribute_validations = {
         "allowed": (
             "AdditionalInformation",
+            "ArchivingSystem",
             "DataGroup",
             "CollectiveProcessIDSource",
             "InformationSystem",
@@ -91,6 +92,7 @@ class Function(StructuralElement):
             "ProcessOwner",
             "PublicityClass",
             "ProtectionClass",
+            "RegistrationSystem",
             "Restriction.ProtectionLevel",
             "Restriction.SecurityClass",
             "Restriction.SecurityPeriodStart",
@@ -104,6 +106,7 @@ class Function(StructuralElement):
             "StorageAccountable",
             "StorageLocation",
             "StorageOrder",
+            "StorageSystem",
             "Subject.Scheme",
             "Subject",
         ),

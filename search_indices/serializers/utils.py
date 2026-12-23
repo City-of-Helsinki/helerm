@@ -2,13 +2,11 @@ from typing import Optional
 
 from elasticsearch_dsl.response.hit import Hit
 
-attributes_for_authenticated = (
-    "function_InformationSystem",
-    "action_InformationSystem",
-    "classification_InformationSystem",
-    "record_InformationSystem",
-    "phase_InformationSystem",
-)
+from metarecord.models.predefined_attributes import HIDDEN_ATTRIBUTE_IDENTIFIERS
+
+
+def is_hidden_attribute_key(key: str) -> bool:
+    return key.rsplit("_", 1)[-1] in HIDDEN_ATTRIBUTE_IDENTIFIERS
 
 
 def get_attributes(
@@ -25,7 +23,7 @@ def get_attributes(
         for key, value in attrs.items():
             key = key.replace("+", ".")
 
-            if not authenticated and key in attributes_for_authenticated:
+            if not authenticated and is_hidden_attribute_key(key):
                 continue
 
             attributes[key] = value

@@ -1,3 +1,5 @@
+from copy import deepcopy
+
 from django.core.exceptions import ObjectDoesNotExist, PermissionDenied, ValidationError
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers, status, viewsets
@@ -5,7 +7,27 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from metarecord.models import Function
-from metarecord.models.bulk_update import BulkUpdate
+from metarecord.models.bulk_update import BulkUpdate, get_system_field_identifier
+from metarecord.models.predefined_attributes import HIDDEN_ATTRIBUTE_IDENTIFIERS
+
+
+def _remove_hidden_attributes(changes):
+    for change in changes.values():
+        if not isinstance(change, dict):
+            continue
+
+        attributes = change.get("attributes")
+        if isinstance(attributes, dict):
+            change["attributes"] = {
+                identifier: value
+                for identifier, value in attributes.items()
+                if identifier not in HIDDEN_ATTRIBUTE_IDENTIFIERS
+            }
+
+        for child_name in ("phases", "actions", "records"):
+            children = change.get(child_name)
+            if isinstance(children, dict):
+                _remove_hidden_attributes(children)
 
 
 def include_approved(request):
@@ -28,6 +50,16 @@ class BulkUpdateSerializer(serializers.ModelSerializer):
         model = BulkUpdate
         ordering = ("created_at",)
         exclude = ("created_by",)
+
+    def validate_changes(self, changes):
+        identifier = get_system_field_identifier(changes)
+        if identifier:
+            raise serializers.ValidationError(
+                _("System field %(field)s cannot be changed in bulk updates.")
+                % {"field": identifier}
+            )
+
+        return changes
 
     def get_fields(self):
         fields = super().get_fields()
@@ -58,6 +90,17 @@ class BulkUpdateSerializer(serializers.ModelSerializer):
             return obj._modified_by or None
 
         return None
+
+    def to_representation(self, instance):
+        representation = super().to_representation(instance)
+        request = self.context.get("request")
+
+        if request and not request.user.is_authenticated:
+            changes = deepcopy(representation["changes"])
+            _remove_hidden_attributes(changes)
+            representation["changes"] = changes
+
+        return representation
 
     def create(self, validated_data):
         user = self.context["request"].user
@@ -116,6 +159,7 @@ class BulkUpdateViewSet(viewsets.ModelViewSet):
         try:
             instance.approve(user)
         except (ObjectDoesNotExist, ValidationError) as e:
-            return Response(status=status.HTTP_400_BAD_REQUEST, data={"errors": e})
+            errors = e.messages if isinstance(e, ValidationError) else [str(e)]
+            return Response(status=status.HTTP_400_BAD_REQUEST, data={"errors": errors})
 
         return Response(status=status.HTTP_200_OK)

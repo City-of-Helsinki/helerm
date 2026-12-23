@@ -17,6 +17,8 @@ class Action(StructuralElement):
             "AdditionalInformation",
             "InformationSystem",
             "ProcessStatus",
+            "RegistrationSystem",
+            "StorageSystem",
             "TypeSpecifier",
         ),
         "multivalued": ("InformationSystem",),

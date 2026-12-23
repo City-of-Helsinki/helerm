@@ -20,6 +20,8 @@ class Phase(StructuralElement):
             "InformationSystem",
             "PhaseType",
             "ProcessStatus",
+            "RegistrationSystem",
+            "StorageSystem",
             "TypeSpecifier",
         ),
         "multivalued": ("InformationSystem",),

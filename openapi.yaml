@@ -73,6 +73,13 @@ paths:
           description: Return given version of the functions
           schema:
             type: integer
+        - name: system
+          in: query
+          description: >-
+            Return functions with a selected system of this exact name.
+            Available to signed-in users only.
+          schema:
+            type: string
         - name: state
           in: query
           description: With value "approved" return only the latest approved versions of the functions
@@ -424,6 +431,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BulkUpdate'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/NotAuthenticated'
         '403':
@@ -446,7 +455,18 @@ paths:
         '200':
           description: The bulk update was approved succesfully
         '400':
-          $ref: '#/components/responses/BadRequest'
+          description: The package cannot be applied; errors include the system field identifier when applicable
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - errors
+                properties:
+                  errors:
+                    type: array
+                    items:
+                      type: string
         '401':
           $ref: '#/components/responses/NotAuthenticated'
         '403':
@@ -913,12 +933,27 @@ components:
 
         An attribute cannot have empty or null value, in that case the whole field is omitted from the dict.
 
+        RegistrationSystem, StorageSystem and ArchivingSystem contain arrays of
+        objects. Each object has string properties key, name and logical_name;
+        logical_name may be empty.
+
         Example:
         {
+          "RegistrationSystem": [
+            {
+              "key": "SYS-0001234",
+              "name": "Aico",
+              "logical_name": "Taloushallinnon järjestelmä"
+            }
+          ],
           "StorageOrder": "Säilytetään sähköisesti",
           "PersonalData": "Sisältää henkilötietoja"
         }
       example:
+        RegistrationSystem:
+          - key: SYS-0001234
+            name: Aico
+            logical_name: Taloushallinnon järjestelmä
         StorageOrder: Säilytetään sähköisesti
         PersonalData: Sisältää henkilötietoja
       additionalProperties: true
@@ -931,6 +966,22 @@ components:
             type: string
           InformationSystem:
             type: string
+          RegistrationSystem:
+            type: array
+            items:
+              type: object
+              properties:
+                key:
+                  type: string
+                name:
+                  type: string
+                logical_name:
+                  type: string
+              required:
+                - key
+                - name
+                - logical_name
+              additionalProperties: false
           AdditionalInformation:
             type: string
           TypeSpecifier:
