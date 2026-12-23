@@ -1,13 +1,35 @@
 from copy import deepcopy
 
 from django.conf import settings
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import models, transaction
 from django.utils.translation import gettext_lazy as _
 
 from ..utils import create_new_function_version, update_nested_dictionary
 from .base import TimeStampedModel, UUIDPrimaryKeyModel
 from .function import Function
+from .predefined_attributes import SYSTEM_FIELD_IDENTIFIERS
+
+
+def get_system_field_identifier(changes):
+    for change in changes.values():
+        if not isinstance(change, dict):
+            continue
+
+        attributes = change.get("attributes")
+        if isinstance(attributes, dict):
+            for identifier in SYSTEM_FIELD_IDENTIFIERS:
+                if identifier in attributes:
+                    return identifier
+
+        for child_name in ("phases", "actions", "records"):
+            children = change.get(child_name)
+            if isinstance(children, dict):
+                identifier = get_system_field_identifier(children)
+                if identifier:
+                    return identifier
+
+    return None
 
 
 class BulkUpdate(TimeStampedModel, UUIDPrimaryKeyModel):
@@ -101,6 +123,13 @@ class BulkUpdate(TimeStampedModel, UUIDPrimaryKeyModel):
         Iterate through the changes and apply the changes to functions and its related
         objects (phases, actions and records).
         """
+        identifier = get_system_field_identifier(self.changes)
+        if identifier:
+            raise ValidationError(
+                _("System field %(field)s cannot be applied in a bulk update.")
+                % {"field": identifier}
+            )
+
         changes = deepcopy(self.changes)
 
         for key, function_updates in changes.items():

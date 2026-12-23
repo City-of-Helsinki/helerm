@@ -245,6 +245,127 @@ def _changes_for_attribute(function, phase, action, record, level, identifier, v
     return changes
 
 
+@pytest.mark.parametrize("identifier", SYSTEM_FIELD_IDENTIFIERS)
+@pytest.mark.parametrize("level", ("function", "phase", "action", "record"))
+@pytest.mark.parametrize(
+    "value",
+    (
+        pytest.param(
+            [{"key": "SYS-1", "name": "System one", "logical_name": ""}],
+            id="selected-system",
+        ),
+        pytest.param([], id="empty-value"),
+    ),
+)
+@pytest.mark.django_db
+def test_bulk_update_approval_rejects_system_fields(
+    super_user_api_client,
+    bulk_update,
+    function,
+    phase,
+    action,
+    record,
+    identifier,
+    level,
+    value,
+):
+    bulk_update.changes = _changes_for_attribute(
+        function, phase, action, record, level, identifier, value
+    )
+    bulk_update.save(update_fields=["changes"])
+    function_count = Function.objects.count()
+    phase_count = Phase.objects.count()
+    action_count = Action.objects.count()
+    record_count = Record.objects.count()
+
+    response = super_user_api_client.post(
+        reverse("bulkupdate-approve", kwargs={"pk": bulk_update.pk}),
+        {},
+        format="json",
+    )
+
+    assert response.status_code == 400
+    assert identifier in str(response.data["errors"])
+
+    bulk_update.refresh_from_db()
+    assert not bulk_update.is_approved
+    assert bulk_update.approved_by is None
+    assert bulk_update.state == Function.DRAFT
+    assert Function.objects.count() == function_count
+    assert Phase.objects.count() == phase_count
+    assert Action.objects.count() == action_count
+    assert Record.objects.count() == record_count
+    assert not Function.objects.filter(
+        uuid=function.uuid, version__gt=function.version
+    ).exists()
+
+
+@pytest.mark.django_db
+def test_bulk_update_approval_preserves_system_fields(
+    super_user_api_client, bulk_update, function, phase, action, record
+):
+    selected_system = {
+        "key": "SYS-1",
+        "name": "System one",
+        "logical_name": "Logical one",
+    }
+
+    def attributes_for(identifiers):
+        return {identifier: [dict(selected_system)] for identifier in identifiers}
+
+    function_attributes = attributes_for(SYSTEM_FIELD_IDENTIFIERS)
+    phase_attributes = attributes_for(
+        identifier
+        for identifier in SYSTEM_FIELD_IDENTIFIERS
+        if identifier != "ArchivingSystem"
+    )
+    action_attributes = attributes_for(
+        identifier
+        for identifier in SYSTEM_FIELD_IDENTIFIERS
+        if identifier != "ArchivingSystem"
+    )
+    record_attributes = attributes_for(SYSTEM_FIELD_IDENTIFIERS)
+
+    for element, attributes in (
+        (function, function_attributes),
+        (phase, phase_attributes),
+        (action, action_attributes),
+        (record, record_attributes),
+    ):
+        element.attributes = attributes
+        element.save(update_fields=["attributes"])
+
+    bulk_update.changes = {
+        get_bulk_update_function_key(function): {
+            "attributes": {"TypeSpecifier": "updated by bulk update"}
+        }
+    }
+    bulk_update.save(update_fields=["changes"])
+
+    response = super_user_api_client.post(
+        reverse("bulkupdate-approve", kwargs={"pk": bulk_update.pk}),
+        {},
+        format="json",
+    )
+
+    assert response.status_code == 200
+    bulk_update.refresh_from_db()
+    assert bulk_update.is_approved
+
+    updated_function = Function.objects.get(bulk_update=bulk_update)
+    updated_phase = updated_function.phases.get(uuid=phase.uuid)
+    updated_action = updated_phase.actions.get(uuid=action.uuid)
+    updated_record = updated_action.records.get(uuid=record.uuid)
+
+    assert updated_function.attributes == {
+        **function_attributes,
+        "TypeSpecifier": "updated by bulk update",
+    }
+    assert updated_phase.attributes == phase_attributes
+    assert updated_action.attributes == action_attributes
+    assert updated_record.attributes == record_attributes
+
+
 @pytest.mark.parametrize("method", ("post", "put", "patch"))
 @pytest.mark.parametrize("identifier", SYSTEM_FIELD_IDENTIFIERS)
 @pytest.mark.parametrize("level", ("function", "phase", "action", "record"))
