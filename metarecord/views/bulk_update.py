@@ -7,11 +7,8 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from metarecord.models import Function
-from metarecord.models.bulk_update import BulkUpdate
-from metarecord.models.predefined_attributes import (
-    HIDDEN_ATTRIBUTE_IDENTIFIERS,
-    SYSTEM_FIELD_IDENTIFIERS,
-)
+from metarecord.models.bulk_update import BulkUpdate, get_system_field_identifier
+from metarecord.models.predefined_attributes import HIDDEN_ATTRIBUTE_IDENTIFIERS
 
 
 def _remove_hidden_attributes(changes):
@@ -31,27 +28,6 @@ def _remove_hidden_attributes(changes):
             children = change.get(child_name)
             if isinstance(children, dict):
                 _remove_hidden_attributes(children)
-
-
-def _find_system_field(changes):
-    for change in changes.values():
-        if not isinstance(change, dict):
-            continue
-
-        attributes = change.get("attributes")
-        if isinstance(attributes, dict):
-            for identifier in SYSTEM_FIELD_IDENTIFIERS:
-                if identifier in attributes:
-                    return identifier
-
-        for child_name in ("phases", "actions", "records"):
-            children = change.get(child_name)
-            if isinstance(children, dict):
-                identifier = _find_system_field(children)
-                if identifier:
-                    return identifier
-
-    return None
 
 
 def include_approved(request):
@@ -76,7 +52,7 @@ class BulkUpdateSerializer(serializers.ModelSerializer):
         exclude = ("created_by",)
 
     def validate_changes(self, changes):
-        identifier = _find_system_field(changes)
+        identifier = get_system_field_identifier(changes)
         if identifier:
             raise serializers.ValidationError(
                 _("System field %(field)s cannot be changed in bulk updates.")
@@ -183,6 +159,7 @@ class BulkUpdateViewSet(viewsets.ModelViewSet):
         try:
             instance.approve(user)
         except (ObjectDoesNotExist, ValidationError) as e:
-            return Response(status=status.HTTP_400_BAD_REQUEST, data={"errors": e})
+            errors = e.messages if isinstance(e, ValidationError) else [str(e)]
+            return Response(status=status.HTTP_400_BAD_REQUEST, data={"errors": errors})
 
         return Response(status=status.HTTP_200_OK)
