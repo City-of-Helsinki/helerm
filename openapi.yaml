@@ -73,6 +73,13 @@ paths:
           description: Return given version of the functions
           schema:
             type: integer
+        - name: system
+          in: query
+          description: >-
+            Return functions with a selected system of this exact name.
+            Available to signed-in users only.
+          schema:
+            type: string
         - name: state
           in: query
           description: With value "approved" return only the latest approved versions of the functions

@@ -478,6 +478,121 @@ def test_system_field_selections_survive_new_classification_version_copy(
     } == expected_attributes["record"]
 
 
+@pytest.mark.django_db
+@pytest.mark.parametrize(("identifier", "level"), SYSTEM_FIELD_LEVEL_CASES)
+def test_system_filter_matches_selected_name_on_every_allowed_level(
+    user_api_client,
+    function,
+    phase,
+    action,
+    record,
+    identifier,
+    level,
+):
+    function.state = Function.APPROVED
+    function.save(update_fields=("state",))
+    _set_only_system_attribute(
+        function,
+        phase,
+        action,
+        record,
+        level,
+        identifier,
+        [dict(SYSTEM_SELECTIONS[0])],
+    )
+
+    response = user_api_client.get(FUNCTION_LIST_URL, {"system": "System one"})
+
+    assert response.status_code == 200
+    assert [item["id"] for item in response.data["results"]] == [function.uuid.hex]
+
+
+@pytest.mark.django_db
+def test_system_filter_returns_a_function_only_once_when_system_is_repeated(
+    user_api_client, function, phase, action, record
+):
+    function.state = Function.APPROVED
+    function.attributes = _system_field_attributes("function")
+    function.save(update_fields=("state", "attributes"))
+    phase.attributes = _system_field_attributes("phase")
+    phase.save(update_fields=("attributes",))
+    action.attributes = _system_field_attributes("action")
+    action.save(update_fields=("attributes",))
+    record.attributes = _system_field_attributes("record")
+    record.save(update_fields=("attributes",))
+
+    response = user_api_client.get(FUNCTION_LIST_URL, {"system": "System one"})
+
+    assert response.status_code == 200
+    assert [item["id"] for item in response.data["results"]] == [function.uuid.hex]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("value", ("Logical one", "SYS-1", "name"))
+def test_system_filter_matches_only_the_system_name(user_api_client, function, value):
+    function.state = Function.APPROVED
+    function.attributes = {SYSTEM_FIELD_IDENTIFIERS[0]: [dict(SYSTEM_SELECTIONS[0])]}
+    function.save(update_fields=("state", "attributes"))
+
+    response = user_api_client.get(FUNCTION_LIST_URL, {"system": value})
+
+    assert response.status_code == 200
+    assert response.data["results"] == []
+
+
+@pytest.mark.django_db
+def test_system_filter_uses_the_latest_function_version(
+    user_api_client, classification
+):
+    older_function = Function.objects.create(
+        classification=classification,
+        state=Function.APPROVED,
+        attributes={SYSTEM_FIELD_IDENTIFIERS[0]: [dict(SYSTEM_SELECTIONS[0])]},
+    )
+    latest_function = Function.objects.create(
+        classification=classification,
+        attributes={},
+    )
+    assert latest_function.version > older_function.version
+
+    response = user_api_client.get(FUNCTION_LIST_URL, {"system": "System one"})
+
+    assert response.status_code == 200
+    assert response.data["results"] == []
+
+
+@pytest.mark.django_db
+def test_system_filter_ignores_malformed_draft_values_without_error(
+    user_api_client, function
+):
+    function.attributes = {SYSTEM_FIELD_IDENTIFIERS[0]: "plain text"}
+    function.save(update_fields=("attributes",))
+
+    response = user_api_client.get(FUNCTION_LIST_URL, {"system": "System one"})
+
+    assert response.status_code == 200
+    assert response.data["results"] == []
+
+
+@pytest.mark.django_db
+def test_system_filter_has_no_effect_for_unauthenticated_users(
+    api_client, function, second_function
+):
+    function.state = Function.APPROVED
+    function.attributes = {SYSTEM_FIELD_IDENTIFIERS[0]: [dict(SYSTEM_SELECTIONS[0])]}
+    function.save(update_fields=("state", "attributes"))
+    second_function.state = Function.APPROVED
+    second_function.save(update_fields=("state",))
+
+    response = api_client.get(FUNCTION_LIST_URL, {"system": "System one"})
+
+    assert response.status_code == 200
+    assert {item["id"] for item in response.data["results"]} == {
+        function.uuid.hex,
+        second_function.uuid.hex,
+    }
+
+
 def _assert_system_field_visibility(attributes, level, authenticated):
     expected = _system_field_attributes(level)
     if authenticated:
