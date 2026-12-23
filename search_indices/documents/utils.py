@@ -1,3 +1,4 @@
+from metarecord.models.predefined_attributes import SYSTEM_FIELD_IDENTIFIERS
 from metarecord.models.structural_element import StructuralElement
 
 
@@ -12,5 +13,21 @@ def prepare_attributes(obj: StructuralElement, prefix: str = "") -> dict:
         attrs = obj.attributes
         for key, value in attrs.items():
             key = key.replace(".", "+")
-            attributes[prefix + key] = str(value)
+            if key in SYSTEM_FIELD_IDENTIFIERS:
+                if not isinstance(value, list):
+                    continue
+                value = [
+                    system["name"]
+                    for system in value
+                    if isinstance(system, dict)
+                    and set(system) == {"key", "name", "logical_name"}
+                    and isinstance(system["key"], str)
+                    and system["key"]
+                    and isinstance(system["name"], str)
+                    and system["name"]
+                    and isinstance(system["logical_name"], str)
+                ]
+            else:
+                value = str(value)
+            attributes[prefix + key] = value
     return attributes
