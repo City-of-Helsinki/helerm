@@ -455,7 +455,18 @@ paths:
         '200':
           description: The bulk update was approved succesfully
         '400':
-          $ref: '#/components/responses/BadRequest'
+          description: The package cannot be applied; errors include the system field identifier when applicable
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - errors
+                properties:
+                  errors:
+                    type: array
+                    items:
+                      type: string
         '401':
           $ref: '#/components/responses/NotAuthenticated'
         '403':
