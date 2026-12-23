@@ -10,6 +10,7 @@ from rest_framework.response import Response
 
 from metarecord.models import Action, Classification, Function, Phase, Record
 from metarecord.models.bulk_update import BulkUpdate
+from metarecord.models.predefined_attributes import SYSTEM_FIELD_IDENTIFIERS
 
 from ..utils import validate_uuid4
 from .base import (
@@ -406,7 +407,13 @@ class FunctionDetailSerializer(FunctionListSerializer):
 class FunctionFilterSet(django_filters.FilterSet):
     class Meta:
         model = Function
-        fields = ("valid_at", "version", "classification_code", "information_system")
+        fields = (
+            "valid_at",
+            "version",
+            "classification_code",
+            "system",
+            "information_system",
+        )
 
     valid_at = django_filters.DateFilter(method="filter_valid_at")
     modified_at__lt = django_filters.DateTimeFilter(
@@ -416,6 +423,7 @@ class FunctionFilterSet(django_filters.FilterSet):
         field_name="modified_at", lookup_expr="gt"
     )
     classification_code = django_filters.CharFilter(field_name="classification__code")
+    system = django_filters.CharFilter(method="filter_system")
     information_system = django_filters.CharFilter(
         field_name="phases__actions__records__attributes__InformationSystem",
         lookup_expr="icontains",
@@ -428,7 +436,33 @@ class FunctionFilterSet(django_filters.FilterSet):
         # The information system field contents are not public.
         user = getattr(self.request, "user", None)
         if not user or not user.is_authenticated:
+            self.filters.pop("system", None)
             self.filters.pop("information_system", None)
+
+    def filter_system(self, queryset, name, value):
+        system_filter = Q()
+        for identifier in SYSTEM_FIELD_IDENTIFIERS:
+            system_filter |= Q(
+                **{f"attributes__{identifier}__contains": [{"name": value}]}
+            )
+
+        function_ids = Function.objects.filter(system_filter).values("pk")
+        phase_function_ids = Phase.objects.filter(system_filter).values("function_id")
+        action_function_ids = Action.objects.filter(system_filter).values(
+            "phase__function_id"
+        )
+        record_function_ids = Record.objects.filter(system_filter).values(
+            "action__phase__function_id"
+        )
+
+        # Restrict the matches to the versions the list would otherwise return.
+        latest_function_ids = queryset.values("pk")
+        return queryset.filter(pk__in=latest_function_ids).filter(
+            Q(pk__in=function_ids)
+            | Q(pk__in=phase_function_ids)
+            | Q(pk__in=action_function_ids)
+            | Q(pk__in=record_function_ids)
+        )
 
     def filter_valid_at(self, queryset, name, value):
         # if neither date is set the function is considered not valid
