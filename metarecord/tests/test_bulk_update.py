@@ -3,9 +3,14 @@ from datetime import date
 
 import pytest
 from django.core.exceptions import ObjectDoesNotExist
+from rest_framework.reverse import reverse
 
 from metarecord.models import Action, Function, Phase, Record
 from metarecord.models.bulk_update import BulkUpdate
+from metarecord.models.predefined_attributes import (
+    HIDDEN_ATTRIBUTE_IDENTIFIERS,
+    SYSTEM_FIELD_IDENTIFIERS,
+)
 from metarecord.tests.utils import get_bulk_update_function_key
 
 
@@ -195,3 +200,97 @@ def test_bulk_update_persistent_user_name_fields(user, super_user):
     assert bulk_update._created_by == "John Rambo"
     assert not bulk_update.modified_by
     assert bulk_update._modified_by == "John Rambo"
+
+
+def _get_nested_attributes(changes):
+    for change in changes.values():
+        yield change["attributes"]
+        for child_name in ("phases", "actions", "records"):
+            children = change.get(child_name, {})
+            yield from _get_nested_attributes(children)
+
+
+@pytest.mark.django_db
+def test_bulk_update_hides_system_fields_from_anonymous_users(
+    api_client, user_api_client, function, phase, action, record
+):
+    def attributes(level):
+        result = {
+            "TypeSpecifier": f"visible {level}",
+            "InformationSystem": f"secret legacy {level}",
+        }
+        result.update(
+            {
+                identifier: [
+                    {
+                        "key": f"secret-key-{level}",
+                        "name": f"secret-name-{level}",
+                        "logical_name": f"secret-logical-name-{level}",
+                    }
+                ]
+                for identifier in SYSTEM_FIELD_IDENTIFIERS
+            }
+        )
+        return result
+
+    changes = {
+        get_bulk_update_function_key(function): {
+            "attributes": attributes("function"),
+            "phases": {
+                phase.uuid.hex: {
+                    "attributes": attributes("phase"),
+                    "actions": {
+                        action.uuid.hex: {
+                            "attributes": attributes("action"),
+                            "records": {
+                                record.uuid.hex: {
+                                    "attributes": attributes("record"),
+                                }
+                            },
+                        }
+                    },
+                }
+            },
+        }
+    }
+    bulk_update = BulkUpdate.objects.create(
+        description="System field visibility",
+        state=Function.DRAFT,
+        changes=changes,
+    )
+    list_url = reverse("bulkupdate-list")
+    detail_url = reverse("bulkupdate-detail", kwargs={"pk": bulk_update.pk})
+
+    anonymous_list_response = api_client.get(list_url)
+    anonymous_detail_response = api_client.get(detail_url)
+    user_list_response = user_api_client.get(list_url)
+    user_detail_response = user_api_client.get(detail_url)
+
+    assert anonymous_list_response.status_code == 200
+    assert anonymous_detail_response.status_code == 200
+    assert user_list_response.status_code == 200
+    assert user_detail_response.status_code == 200
+
+    anonymous_list_item = next(
+        item
+        for item in anonymous_list_response.data["results"]
+        if item["id"] == bulk_update.pk.hex
+    )
+    for response_data in (anonymous_list_item, anonymous_detail_response.data):
+        response_changes = response_data["changes"]
+        for element_attributes in _get_nested_attributes(response_changes):
+            assert all(
+                identifier not in element_attributes
+                for identifier in HIDDEN_ATTRIBUTE_IDENTIFIERS
+            )
+            assert element_attributes["TypeSpecifier"].startswith("visible ")
+        assert "secret-" not in str(response_changes)
+        assert "secret legacy" not in str(response_changes)
+
+    user_list_item = next(
+        item
+        for item in user_list_response.data["results"]
+        if item["id"] == bulk_update.pk.hex
+    )
+    assert user_list_item["changes"] == changes
+    assert user_detail_response.data["changes"] == changes
