@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.13.0](https://github.com/City-of-Helsinki/helerm/compare/helerm-v1.12.3...helerm-v1.13.0) (2026-12-26)
+
+
+### Features
+
+* Add initial SystemCatalogEntry model ([551bd27](https://github.com/City-of-Helsinki/helerm/commit/551bd27b9664ff2d83604f6c4441594f9bfc3cbb))
+* Add system catalog selectability ([9429c55](https://github.com/City-of-Helsinki/helerm/commit/9429c559ed1f2fd18d89373e046a98fe70b5b823))
+* Change SystemCatalogEntry states ([1f7898c](https://github.com/City-of-Helsinki/helerm/commit/1f7898ce350b2d6cba21ba36e7ce0a69115480a5))
+* Prevent SystemCatalogEntry deletion ([74cd223](https://github.com/City-of-Helsinki/helerm/commit/74cd22338692f413bfdb1594f50c060db1bc64e5))
+* Remove keywords, add alias in SystemCatalogEntry ([17866ff](https://github.com/City-of-Helsinki/helerm/commit/17866ff26d0f4d8e42746674face9024321f29b4))
+
 ## [1.12.3](https://github.com/City-of-Helsinki/helerm/compare/helerm-v1.12.2...helerm-v1.12.3) (2026-12-15)
 
 
