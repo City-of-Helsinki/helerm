@@ -1,4 +1,7 @@
-from metarecord.models.predefined_attributes import SYSTEM_FIELD_IDENTIFIERS
+from metarecord.models.predefined_attributes import (
+    KEYWORD_MAX_LENGTH,
+    SYSTEM_FIELD_IDENTIFIERS,
+)
 from metarecord.models.structural_element import StructuralElement
 
 
@@ -25,8 +28,11 @@ def prepare_attributes(obj: StructuralElement, prefix: str = "") -> dict:
                     and system["key"]
                     and isinstance(system["name"], str)
                     and system["name"]
+                    and len(system["name"]) <= KEYWORD_MAX_LENGTH
                     and isinstance(system["logical_name"], str)
                 ]
+                if not value:
+                    continue
             else:
                 value = str(value)
             attributes[prefix + key] = value

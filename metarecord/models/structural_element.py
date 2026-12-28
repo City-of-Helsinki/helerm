@@ -11,7 +11,7 @@ from django.utils.translation import gettext_lazy as _
 from .attribute import Attribute, AttributeValue
 from .attribute_validation import AttributeValidationRule
 from .base import TimeStampedModel
-from .predefined_attributes import SYSTEM_FIELD_IDENTIFIERS
+from .predefined_attributes import KEYWORD_MAX_LENGTH, SYSTEM_FIELD_IDENTIFIERS
 
 
 class StructuralElement(TimeStampedModel):
@@ -261,7 +261,11 @@ def get_attribute_json_schema(**kwargs):  # noqa: C901
                     "type": "object",
                     "properties": {
                         "key": {"type": "string", "minLength": 1},
-                        "name": {"type": "string", "minLength": 1},
+                        "name": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": KEYWORD_MAX_LENGTH,
+                        },
                         "logical_name": {"type": "string"},
                     },
                     "required": ["key", "name", "logical_name"],
