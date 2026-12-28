@@ -80,6 +80,42 @@ def _system_field_attributes(level):
     }
 
 
+def _draft_function_payload(classification, identifier, name, level):
+    selected_system = {"key": "SYS-1", "name": name, "logical_name": ""}
+
+    def attributes_for(element_level):
+        if level == element_level:
+            return {identifier: [dict(selected_system)]}
+        return {}
+
+    phase_data = {"attributes": attributes_for("phase"), "actions": []}
+    if level in ("action", "record"):
+        action_data = {"attributes": attributes_for("action"), "records": []}
+        if level == "record":
+            action_data["records"] = [{"attributes": attributes_for("record")}]
+        phase_data["actions"] = [action_data]
+
+    return {
+        "classification": {
+            "id": classification.uuid.hex,
+            "version": classification.version,
+        },
+        "attributes": attributes_for("function"),
+        "phases": [] if level == "function" else [phase_data],
+    }
+
+
+def _get_system_field_for_level(function, identifier, level):
+    element = function
+    if level != "function":
+        element = element.phases.first()
+    if level in ("action", "record"):
+        element = element.actions.first()
+    if level == "record":
+        element = element.records.first()
+    return element.attributes[identifier]
+
+
 def _contains_attribute_error(errors, identifier):
     if isinstance(errors, dict):
         if identifier in errors.get("attributes", {}):
@@ -133,7 +169,7 @@ def test_system_field_schemas_include_fields_on_allowed_levels(api_client):
             "type": "object",
             "properties": {
                 "key": {"type": "string", "minLength": 1},
-                "name": {"type": "string", "minLength": 1},
+                "name": {"type": "string", "minLength": 1, "maxLength": 256},
                 "logical_name": {"type": "string"},
             },
             "required": ["key", "name", "logical_name"],
@@ -214,6 +250,30 @@ def test_system_fields_accept_selected_systems_on_allowed_levels(
 
 
 @pytest.mark.django_db
+def test_system_field_accepts_name_at_maximum_length(
+    system_field_review_context,
+    super_user_api_client,
+    function,
+    phase,
+    action,
+    record,
+):
+    identifier = SYSTEM_FIELD_IDENTIFIERS[0]
+    value = [{"key": "SYS-1", "name": "x" * 256, "logical_name": ""}]
+    _set_only_system_attribute(
+        function, phase, action, record, "function", identifier, value
+    )
+
+    response = super_user_api_client.patch(
+        _function_detail_url(function),
+        data={"state": Function.SENT_FOR_REVIEW},
+        format="json",
+    )
+
+    assert response.status_code == 200, response.data
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize(
     ("value", "expected_error"),
     [
@@ -254,6 +314,11 @@ def test_system_fields_accept_selected_systems_on_allowed_levels(
             [{"key": "SYS-1", "name": "", "logical_name": ""}],
             "System name must not be empty.",
             id="empty-name",
+        ),
+        pytest.param(
+            [{"key": "SYS-1", "name": "x" * 257, "logical_name": ""}],
+            "System name must not exceed 256 characters.",
+            id="name-too-long",
         ),
     ],
 )
@@ -332,6 +397,62 @@ def test_draft_can_be_saved_with_plain_text_in_system_field(
     assert (
         response.data["attributes"][SYSTEM_FIELD_IDENTIFIERS[0]] == "legacy draft text"
     )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("operation", ("create", "update"))
+@pytest.mark.parametrize("level", ("function", "phase", "action", "record"))
+@pytest.mark.parametrize(("name_length", "valid"), ((256, True), (257, False)))
+def test_draft_create_and_update_enforce_system_name_length(
+    system_field_review_context,
+    super_user_api_client,
+    classification_2,
+    function,
+    operation,
+    level,
+    name_length,
+    valid,
+):
+    identifier = SYSTEM_FIELD_IDENTIFIERS[0]
+    name = "x" * name_length
+    classification = (
+        classification_2 if operation == "create" else function.classification
+    )
+    payload = _draft_function_payload(classification, identifier, name, level)
+    original_function_count = Function.objects.filter(uuid=function.uuid).count()
+
+    if operation == "create":
+        response = super_user_api_client.post(
+            FUNCTION_LIST_URL, data=payload, format="json"
+        )
+        expected_status = 201 if valid else 400
+    else:
+        response = super_user_api_client.put(
+            _function_detail_url(function), data=payload, format="json"
+        )
+        expected_status = 200 if valid else 400
+
+    assert response.status_code == expected_status, response.data
+
+    if valid:
+        saved_function = (
+            Function.objects.get(classification=classification_2)
+            if operation == "create"
+            else Function.objects.latest_version().get(uuid=function.uuid)
+        )
+        assert (
+            _get_system_field_for_level(saved_function, identifier, level)[0]["name"]
+            == name
+        )
+    else:
+        assert "256" in str(response.data)
+        if operation == "create":
+            assert not Function.objects.filter(classification=classification_2).exists()
+        else:
+            assert (
+                Function.objects.filter(uuid=function.uuid).count()
+                == original_function_count
+            )
 
 
 @pytest.mark.django_db

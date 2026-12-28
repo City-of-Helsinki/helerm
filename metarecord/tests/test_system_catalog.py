@@ -1,4 +1,5 @@
 import pytest
+from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 
 from metarecord.models import SystemCatalogEntry
@@ -58,6 +59,23 @@ def test_system_catalog_entry_allows_empty_logical_name_and_alias():
 
     assert entry.logical_name == ""
     assert entry.alias == ""
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(("name_length", "valid"), ((256, True), (257, False)))
+def test_system_catalog_entry_name_maximum_length(name_length, valid):
+    entry = SystemCatalogEntry(
+        source=SystemCatalogEntry.Source.MANUAL,
+        key="TOJ-NAME-LENGTH",
+        name="x" * name_length,
+    )
+
+    if valid:
+        entry.full_clean()
+    else:
+        with pytest.raises(ValidationError) as error:
+            entry.full_clean()
+        assert "name" in error.value.message_dict
 
 
 @pytest.mark.django_db

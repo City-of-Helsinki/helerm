@@ -7,11 +7,25 @@ from rest_framework import exceptions, serializers
 from metarecord.models import Attribute, Classification, StructuralElement
 from metarecord.models.predefined_attributes import (
     HIDDEN_ATTRIBUTE_IDENTIFIERS,
+    KEYWORD_MAX_LENGTH,
     SYSTEM_FIELD_IDENTIFIERS,
 )
 
 REQUIRED_ATTRIBUTE_ERROR_MESSAGE = _("This attribute is required.")
 SYSTEM_FIELD_PROPERTIES = frozenset({"key", "name", "logical_name"})
+
+
+def _validate_system_field_name_length(value):
+    systems = value if isinstance(value, list) else [value]
+    for system in systems:
+        if isinstance(system, dict):
+            name = system.get("name")
+            if isinstance(name, str) and len(name) > KEYWORD_MAX_LENGTH:
+                return _("System name must not exceed %(max_length)s characters.") % {
+                    "max_length": KEYWORD_MAX_LENGTH
+                }
+
+    return None
 
 
 def _validate_system_field_value(value):
@@ -35,7 +49,7 @@ def _validate_system_field_value(value):
         if not system["name"]:
             return _("System name must not be empty.")
 
-    return None
+    return _validate_system_field_name_length(value)
 
 
 class BaseModelSerializer(serializers.ModelSerializer):
@@ -98,6 +112,17 @@ class StructuralElementSerializer(serializers.ModelSerializer):
         errors = Attribute.check_identifiers(attrs.keys())
         if errors:
             raise exceptions.ValidationError(errors)
+
+        system_field_errors = {}
+        for identifier in SYSTEM_FIELD_IDENTIFIERS:
+            if identifier not in attrs:
+                continue
+            error = _validate_system_field_name_length(attrs[identifier])
+            if error is not None:
+                system_field_errors[identifier] = [error]
+
+        if system_field_errors:
+            raise exceptions.ValidationError(system_field_errors)
 
         return attrs
 

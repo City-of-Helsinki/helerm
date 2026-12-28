@@ -781,6 +781,58 @@ class TestSystemFieldSearch:
         )
         assert record.uuid.hex not in {result["id"] for result in results}
 
+    def test_maximum_length_system_name_is_filterable_and_faceted(
+        self, user_api_client, record
+    ):
+        name = "x" * 256
+        record.attributes = {
+            "RegistrationSystem": [
+                {"key": "SYS-LONG", "name": name, "logical_name": ""}
+            ]
+        }
+        record.save()
+        RecordDocument().update(record)
+        RecordDocument._index.refresh()
+
+        response = user_api_client.get(
+            RECORD_LIST_URL, {"record_RegistrationSystem": name}
+        )
+        assert response.status_code == 200
+        results = (
+            response.data["results"] if "results" in response.data else response.data
+        )
+        assert record.uuid.hex in {result["id"] for result in results}
+
+        facets = response.data["facets"]
+        buckets = facets["_attribute_record_RegistrationSystem"]["buckets"]
+        assert name in {bucket["key"] for bucket in buckets}
+
+        overlong_name = "x" * 257
+        record.attributes = {
+            "RegistrationSystem": [
+                {"key": "SYS-TOO-LONG", "name": overlong_name, "logical_name": ""}
+            ]
+        }
+        indexed_attributes = RecordDocument().prepare_attributes(record)
+        assert "record_RegistrationSystem" not in indexed_attributes
+
+        record.save()
+        RecordDocument().update(record)
+        RecordDocument._index.refresh()
+        response = user_api_client.get(
+            RECORD_LIST_URL,
+            {"record_RegistrationSystem": overlong_name},
+        )
+        assert response.status_code == 200
+        results = (
+            response.data["results"] if "results" in response.data else response.data
+        )
+        assert record.uuid.hex not in {result["id"] for result in results}
+
+        facets = response.data["facets"]
+        buckets = facets["_attribute_record_RegistrationSystem"]["buckets"]
+        assert overlong_name not in {bucket["key"] for bucket in buckets}
+
     def test_draft_plain_text_system_field_is_indexed_without_error(
         self, user_api_client, record
     ):
