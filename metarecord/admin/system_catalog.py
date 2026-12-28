@@ -1,5 +1,5 @@
 from django import forms
-from django.contrib import admin
+from django.contrib import admin, messages
 from django.core.exceptions import PermissionDenied
 from django.db import IntegrityError, transaction
 from django.db.models import IntegerField, Max
@@ -99,6 +99,22 @@ class SystemCatalogEntryAdmin(admin.ModelAdmin):
             f"Could not save a manual system catalog entry after "
             f"{MAX_KEY_GENERATION_ATTEMPTS} attempts."
         ) from last_error
+
+    def response_add(self, request, obj, post_url_continue=None):
+        if obj.source == SystemCatalogEntry.Source.MANUAL:
+            matches = SystemCatalogEntry.objects.filter(
+                source=SystemCatalogEntry.Source.SERVICENOW,
+                name__iexact=obj.name,
+            ).values_list("key", "name")
+            matching_names = ", ".join(f"{key} ({name})" for key, name in matches)
+            if matching_names:
+                self.message_user(
+                    request,
+                    "ServiceNow entries with the same name (ignoring case): "
+                    f"{matching_names}",
+                    level=messages.WARNING,
+                )
+        return super().response_add(request, obj, post_url_continue)
 
     def _next_manual_key(self):
         highest_number = (

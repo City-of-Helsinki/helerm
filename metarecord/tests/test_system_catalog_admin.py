@@ -1,6 +1,8 @@
 import pytest
+from django.contrib import messages
 from django.contrib.auth.models import Group, Permission
 from django.contrib.contenttypes.models import ContentType
+from django.contrib.messages import get_messages
 from django.db import IntegrityError
 from django.urls import reverse
 
@@ -162,6 +164,118 @@ def test_add_manual_entry_sets_catalog_fields_and_hides_key(client, user):
     assert entry.logical_name == "Paperi"
     assert entry.alias == ""
     assert entry.state == SystemCatalogEntry.State.IN_USE
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("name", "service_now_entries", "manual_entries", "expected_matches"),
+    (
+        (
+            "Aico",
+            (("SYS-1000", "Aico", SystemCatalogEntry.State.RETIRED),),
+            (),
+            ("SYS-1000 (Aico)",),
+        ),
+        (
+            "aico",
+            (("SYS-1001", "Aico", SystemCatalogEntry.State.IN_USE),),
+            (),
+            ("SYS-1001 (Aico)",),
+        ),
+        (
+            "Other system",
+            (("SYS-1002", "Aico", SystemCatalogEntry.State.IN_USE),),
+            (),
+            (),
+        ),
+        (
+            "Aico",
+            (),
+            (("TOJ-0001", "Aico"),),
+            (),
+        ),
+        (
+            "aico",
+            (
+                ("SYS-1003", "Aico", SystemCatalogEntry.State.RETIRED),
+                ("SYS-1004", "AICO", SystemCatalogEntry.State.IN_USE),
+            ),
+            (),
+            ("SYS-1003 (Aico)", "SYS-1004 (AICO)"),
+        ),
+    ),
+)
+def test_add_manual_entry_warns_for_case_insensitive_servicenow_name_matches(
+    client, user, name, service_now_entries, manual_entries, expected_matches
+):
+    _login_catalog_admin(client, user)
+    for key, entry_name, state in service_now_entries:
+        SystemCatalogEntry.objects.create(
+            source=SystemCatalogEntry.Source.SERVICENOW,
+            key=key,
+            name=entry_name,
+            state=state,
+        )
+    for key, entry_name in manual_entries:
+        SystemCatalogEntry.objects.create(
+            source=SystemCatalogEntry.Source.MANUAL,
+            key=key,
+            name=entry_name,
+        )
+
+    response = client.post(
+        reverse("admin:metarecord_systemcatalogentry_add"),
+        {"name": name, "logical_name": name},
+    )
+    warnings = [
+        message.message
+        for message in get_messages(response.wsgi_request)
+        if message.level == messages.WARNING
+    ]
+
+    assert response.status_code == 302
+    assert SystemCatalogEntry.objects.filter(
+        source=SystemCatalogEntry.Source.MANUAL,
+        name=name,
+    ).exists()
+    if expected_matches:
+        assert len(warnings) == 1
+        assert all(match in warnings[0] for match in expected_matches)
+    else:
+        assert warnings == []
+
+
+@pytest.mark.django_db
+def test_changing_manual_entry_name_does_not_warn_for_servicenow_match(client, user):
+    _login_catalog_admin(client, user)
+    SystemCatalogEntry.objects.create(
+        source=SystemCatalogEntry.Source.SERVICENOW,
+        key="SYS-1000",
+        name="Aico",
+    )
+    entry = SystemCatalogEntry.objects.create(
+        source=SystemCatalogEntry.Source.MANUAL,
+        key="TOJ-0001",
+        name="Original name",
+        logical_name="Original name",
+    )
+
+    response = client.post(
+        reverse("admin:metarecord_systemcatalogentry_change", args=(entry.pk,)),
+        {
+            "name": "Aico",
+            "logical_name": "Aico",
+            "state": SystemCatalogEntry.State.IN_USE,
+        },
+    )
+    warnings = [
+        message.message
+        for message in get_messages(response.wsgi_request)
+        if message.level == messages.WARNING
+    ]
+
+    assert response.status_code == 302
+    assert warnings == []
 
 
 @pytest.mark.django_db
