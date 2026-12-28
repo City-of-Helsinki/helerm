@@ -1,8 +1,13 @@
 import pytest
 from django.contrib.auth.models import Group, Permission
 from django.contrib.contenttypes.models import ContentType
+from django.db import IntegrityError
 from django.urls import reverse
 
+from metarecord.admin.system_catalog import (
+    MAX_KEY_GENERATION_ATTEMPTS,
+    SystemCatalogEntryAdmin,
+)
 from metarecord.models import SystemCatalogEntry
 
 
@@ -118,3 +123,166 @@ def test_servicenow_entry_is_read_only_and_cannot_be_deleted(client, user):
     assert post_response.status_code == 403
     assert entry.name == "Finance system"
     assert entry.logical_name == "Finance"
+
+
+def _login_catalog_admin(client, user):
+    _give_catalog_permissions(
+        user, "add_systemcatalogentry", "change_systemcatalogentry"
+    )
+    client.force_login(user)
+
+
+@pytest.mark.django_db
+def test_add_manual_entry_sets_catalog_fields_and_hides_key(client, user):
+    _login_catalog_admin(client, user)
+    add_url = reverse("admin:metarecord_systemcatalogentry_add")
+    add_page = client.get(add_url)
+
+    assert tuple(add_page.context["adminform"].form.fields) == (
+        "name",
+        "logical_name",
+    )
+
+    response = client.post(
+        add_url,
+        {
+            "name": "Paperi",
+            "logical_name": "Paperi",
+            "key": "SYS-9999",
+            "source": SystemCatalogEntry.Source.SERVICENOW,
+            "alias": "untrusted alias",
+            "state": SystemCatalogEntry.State.RETIRED,
+        },
+    )
+    entry = SystemCatalogEntry.objects.get(name="Paperi")
+
+    assert response.status_code == 302
+    assert entry.source == SystemCatalogEntry.Source.MANUAL
+    assert entry.key == "TOJ-0001"
+    assert entry.logical_name == "Paperi"
+    assert entry.alias == ""
+    assert entry.state == SystemCatalogEntry.State.IN_USE
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("name", "logical_name", "missing_field"),
+    (
+        ("", "Finance", "name"),
+        ("Finance", "", "logical_name"),
+    ),
+)
+def test_add_manual_entry_requires_name_and_logical_name(
+    client, user, name, logical_name, missing_field
+):
+    _login_catalog_admin(client, user)
+
+    response = client.post(
+        reverse("admin:metarecord_systemcatalogentry_add"),
+        {"name": name, "logical_name": logical_name},
+    )
+
+    assert response.status_code == 200
+    assert missing_field in response.context["adminform"].form.errors
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("manual_entries", "servicenow_keys", "expected_key"),
+    (
+        (
+            (
+                ("TOJ-0001", SystemCatalogEntry.State.IN_USE),
+                ("TOJ-0002", SystemCatalogEntry.State.IN_USE),
+            ),
+            (),
+            "TOJ-0003",
+        ),
+        (
+            (("TOJ-0009", SystemCatalogEntry.State.RETIRED),),
+            (),
+            "TOJ-0010",
+        ),
+        ((), ("TOJ-0099",), "TOJ-0001"),
+    ),
+)
+def test_next_manual_key_uses_highest_manual_key(
+    client, user, manual_entries, servicenow_keys, expected_key
+):
+    _login_catalog_admin(client, user)
+    for key, state in manual_entries:
+        SystemCatalogEntry.objects.create(
+            source=SystemCatalogEntry.Source.MANUAL,
+            key=key,
+            name=f"Manual {key}",
+            logical_name=f"Manual {key}",
+            state=state,
+        )
+    for key in servicenow_keys:
+        SystemCatalogEntry.objects.create(
+            source=SystemCatalogEntry.Source.SERVICENOW,
+            key=key,
+            name=f"ServiceNow {key}",
+        )
+
+    response = client.post(
+        reverse("admin:metarecord_systemcatalogentry_add"),
+        {"name": "New manual entry", "logical_name": "New manual entry"},
+    )
+    entry = SystemCatalogEntry.objects.get(name="New manual entry")
+
+    assert response.status_code == 302
+    assert entry.key == expected_key
+
+
+@pytest.mark.django_db
+def test_add_retries_when_generated_manual_key_is_already_used(
+    client, user, monkeypatch
+):
+    _login_catalog_admin(client, user)
+    SystemCatalogEntry.objects.create(
+        source=SystemCatalogEntry.Source.MANUAL,
+        key="TOJ-0001",
+        name="Existing manual entry",
+    )
+    generated_keys = iter(("TOJ-0001", "TOJ-0002"))
+    monkeypatch.setattr(
+        SystemCatalogEntryAdmin,
+        "_next_manual_key",
+        lambda self: next(generated_keys),
+    )
+
+    response = client.post(
+        reverse("admin:metarecord_systemcatalogentry_add"),
+        {"name": "Retried manual entry", "logical_name": "Retried manual entry"},
+    )
+
+    assert response.status_code == 302
+    assert SystemCatalogEntry.objects.get(name="Retried manual entry").key == "TOJ-0002"
+
+
+@pytest.mark.django_db
+def test_add_stops_after_max_key_generation_attempts(client, user, monkeypatch):
+    _login_catalog_admin(client, user)
+    SystemCatalogEntry.objects.create(
+        source=SystemCatalogEntry.Source.SERVICENOW,
+        key="TOJ-0001",
+        name="ServiceNow entry with a conflicting key",
+    )
+    attempts = 0
+
+    def generate_same_key(self):
+        nonlocal attempts
+        attempts += 1
+        return "TOJ-0001"
+
+    monkeypatch.setattr(SystemCatalogEntryAdmin, "_next_manual_key", generate_same_key)
+
+    with pytest.raises(IntegrityError):
+        client.post(
+            reverse("admin:metarecord_systemcatalogentry_add"),
+            {"name": "Manual entry", "logical_name": "Manual entry"},
+        )
+
+    assert attempts == MAX_KEY_GENERATION_ATTEMPTS
+    assert not SystemCatalogEntry.objects.filter(name="Manual entry").exists()
