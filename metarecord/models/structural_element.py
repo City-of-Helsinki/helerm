@@ -260,8 +260,8 @@ def get_attribute_json_schema(**kwargs):  # noqa: C901
                 "items": {
                     "type": "object",
                     "properties": {
-                        "key": {"type": "string"},
-                        "name": {"type": "string"},
+                        "key": {"type": "string", "minLength": 1},
+                        "name": {"type": "string", "minLength": 1},
                         "logical_name": {"type": "string"},
                     },
                     "required": ["key", "name", "logical_name"],

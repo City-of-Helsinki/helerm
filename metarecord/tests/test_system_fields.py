@@ -132,8 +132,8 @@ def test_system_field_schemas_include_fields_on_allowed_levels(api_client):
         "items": {
             "type": "object",
             "properties": {
-                "key": {"type": "string"},
-                "name": {"type": "string"},
+                "key": {"type": "string", "minLength": 1},
+                "name": {"type": "string", "minLength": 1},
                 "logical_name": {"type": "string"},
             },
             "required": ["key", "name", "logical_name"],
