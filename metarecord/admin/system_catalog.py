@@ -17,8 +17,24 @@ class SystemCatalogEntryForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        if self.instance._state.adding:
+        if self.instance._state.adding or (
+            self.instance.source == SystemCatalogEntry.Source.MANUAL
+        ):
             self.fields["logical_name"].required = True
+        if (
+            not self.instance._state.adding
+            and self.instance.source == SystemCatalogEntry.Source.MANUAL
+        ):
+            self.fields["state"].choices = (
+                (
+                    SystemCatalogEntry.State.IN_USE,
+                    SystemCatalogEntry.State.IN_USE.label,
+                ),
+                (
+                    SystemCatalogEntry.State.RETIRED,
+                    SystemCatalogEntry.State.RETIRED.label,
+                ),
+            )
 
 
 @admin.register(SystemCatalogEntry)
@@ -48,8 +64,18 @@ class SystemCatalogEntryAdmin(admin.ModelAdmin):
         return False
 
     def get_readonly_fields(self, request, obj=None):
-        if obj is not None and obj.source == SystemCatalogEntry.Source.SERVICENOW:
-            return tuple(field.name for field in self.opts.fields)
+        if obj is not None:
+            if obj.source == SystemCatalogEntry.Source.SERVICENOW:
+                return tuple(field.name for field in self.opts.fields)
+            else:
+                return (
+                    *super().get_readonly_fields(request, obj),
+                    "key",
+                    "source",
+                    "alias",
+                    "created_at",
+                    "modified_at",
+                )
         return super().get_readonly_fields(request, obj)
 
     def save_model(self, request, obj, form, change):

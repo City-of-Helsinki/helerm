@@ -286,3 +286,126 @@ def test_add_stops_after_max_key_generation_attempts(client, user, monkeypatch):
 
     assert attempts == MAX_KEY_GENERATION_ATTEMPTS
     assert not SystemCatalogEntry.objects.filter(name="Manual entry").exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("name", "logical_name"),
+    (
+        ("Renamed system", "Original logical name"),
+        ("Original name", "Renamed logical name"),
+    ),
+)
+def test_change_manual_entry_preserves_key_and_ignores_read_only_fields(
+    client, user, name, logical_name
+):
+    _login_catalog_admin(client, user)
+    entry = SystemCatalogEntry.objects.create(
+        source=SystemCatalogEntry.Source.MANUAL,
+        key="TOJ-0042",
+        name="Original name",
+        logical_name="Original logical name",
+        alias="Existing alias",
+    )
+    change_url = reverse("admin:metarecord_systemcatalogentry_change", args=(entry.pk,))
+
+    response = client.post(
+        change_url,
+        {
+            "name": name,
+            "logical_name": logical_name,
+            "state": SystemCatalogEntry.State.IN_USE,
+            "key": "SYS-9999",
+            "source": SystemCatalogEntry.Source.SERVICENOW,
+            "alias": "Changed alias",
+            "created_at": "2000-01-01",
+            "modified_at": "2000-01-01",
+        },
+    )
+    entry.refresh_from_db()
+
+    assert response.status_code == 302
+    assert entry.key == "TOJ-0042"
+    assert entry.source == SystemCatalogEntry.Source.MANUAL
+    assert entry.alias == "Existing alias"
+    assert entry.name == name
+    assert entry.logical_name == logical_name
+
+
+@pytest.mark.django_db
+def test_change_manual_entry_requires_logical_name(client, user):
+    _login_catalog_admin(client, user)
+    entry = SystemCatalogEntry.objects.create(
+        source=SystemCatalogEntry.Source.MANUAL,
+        key="TOJ-0001",
+        name="Paper system",
+        logical_name="Paper",
+    )
+
+    response = client.post(
+        reverse("admin:metarecord_systemcatalogentry_change", args=(entry.pk,)),
+        {
+            "name": "Paper system",
+            "logical_name": "",
+            "state": SystemCatalogEntry.State.IN_USE,
+        },
+    )
+
+    assert response.status_code == 200
+    assert "logical_name" in response.context["adminform"].form.errors
+
+
+@pytest.mark.django_db
+def test_change_manual_entry_can_be_retired_without_changing_other_fields(client, user):
+    _login_catalog_admin(client, user)
+    entry = SystemCatalogEntry.objects.create(
+        source=SystemCatalogEntry.Source.MANUAL,
+        key="TOJ-0042",
+        name="Paper system",
+        logical_name="Paper",
+        alias="Paper alias",
+    )
+    change_url = reverse("admin:metarecord_systemcatalogentry_change", args=(entry.pk,))
+    change_page = client.get(change_url)
+
+    assert set(change_page.context["adminform"].readonly_fields) >= {
+        "key",
+        "source",
+        "alias",
+        "created_at",
+        "modified_at",
+    }
+    assert change_page.context["adminform"].form.fields["logical_name"].required
+    assert set(change_page.context["adminform"].form.fields["state"].choices) == {
+        (
+            SystemCatalogEntry.State.IN_USE,
+            SystemCatalogEntry.State.IN_USE.label,
+        ),
+        (
+            SystemCatalogEntry.State.RETIRED,
+            SystemCatalogEntry.State.RETIRED.label,
+        ),
+    }
+
+    response = client.post(
+        change_url,
+        {
+            "name": entry.name,
+            "logical_name": entry.logical_name,
+            "state": SystemCatalogEntry.State.RETIRED,
+            "key": "SYS-9999",
+            "source": SystemCatalogEntry.Source.SERVICENOW,
+            "alias": "Changed alias",
+            "created_at": "2000-01-01",
+            "modified_at": "2000-01-01",
+        },
+    )
+    entry.refresh_from_db()
+
+    assert response.status_code == 302
+    assert entry.key == "TOJ-0042"
+    assert entry.source == SystemCatalogEntry.Source.MANUAL
+    assert entry.name == "Paper system"
+    assert entry.logical_name == "Paper"
+    assert entry.alias == "Paper alias"
+    assert entry.state == SystemCatalogEntry.State.RETIRED
