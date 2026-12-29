@@ -1,0 +1,80 @@
+from typing import Mapping
+
+import requests
+from django.conf import settings
+
+from metarecord.importer.system_catalog import SystemCatalogRecord
+from metarecord.models import SystemCatalogEntry
+
+TABLE_API_PATH = "/api/now/table/cmdb_ci_business_app"
+REGISTER_QUERY = (
+    "x_dho_kasko_appl_divisionISEMPTY^"
+    "x_dho_app_portf_deptISNOTEMPTY^"
+    "x_dho_app_portf_unique_idISNOTEMPTY^ORDERBYsys_id"
+)
+TABLE_API_FIELDS = (
+    "x_dho_app_portf_unique_id,"
+    "name,"
+    "x_dho_app_portf_logical_name,"
+    "x_dho_app_portf_alias,"
+    "x_dho_app_portf_state"
+)
+PAGE_SIZE = 1000
+REQUEST_TIMEOUT = 30
+
+
+def _records_from_rows(
+    rows: list[Mapping[str, str | None]],
+) -> list[SystemCatalogRecord]:
+    records = []
+    for row in rows:
+        raw_state = row.get("x_dho_app_portf_state") or ""
+        if raw_state == "Kehityksessä":
+            continue
+
+        state = (
+            SystemCatalogEntry.State.WITHDRAWN
+            if raw_state == "Poistettu"
+            else SystemCatalogEntry.State.IN_USE
+        )
+        records.append(
+            SystemCatalogRecord(
+                key=row.get("x_dho_app_portf_unique_id") or "",
+                name=row.get("name") or "",
+                logical_name=row.get("x_dho_app_portf_logical_name") or "",
+                alias=row.get("x_dho_app_portf_alias") or "",
+                state=state,
+            )
+        )
+    return records
+
+
+class ServiceNowClient:
+    def fetch_system_catalog_records(self) -> list[SystemCatalogRecord]:
+        endpoint = f"{settings.SERVICENOW_URL.rstrip('/')}{TABLE_API_PATH}"
+        rows = []
+        offset = 0
+
+        while True:
+            response = requests.get(
+                endpoint,
+                params={
+                    "sysparm_query": REGISTER_QUERY,
+                    "sysparm_fields": TABLE_API_FIELDS,
+                    "sysparm_display_value": "false",
+                    "sysparm_exclude_reference_link": "true",
+                    "sysparm_limit": PAGE_SIZE,
+                    "sysparm_offset": offset,
+                },
+                auth=(settings.SERVICENOW_USERNAME, settings.SERVICENOW_PASSWORD),
+                timeout=REQUEST_TIMEOUT,
+            )
+            response.raise_for_status()
+            page = response.json()["result"]
+            rows.extend(page)
+
+            if len(page) < PAGE_SIZE:
+                break
+            offset += PAGE_SIZE
+
+        return _records_from_rows(rows)

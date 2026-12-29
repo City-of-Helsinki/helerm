@@ -119,6 +119,10 @@ if os.path.exists(env_file_path):
     print(f"Reading config from {env_file_path}")  # noqa: T201
     environ.Env.read_env(env_file_path)
 
+SERVICENOW_URL = env("SERVICENOW_URL")
+SERVICENOW_USERNAME = env("SERVICENOW_USERNAME")
+SERVICENOW_PASSWORD = env("SERVICENOW_PASSWORD")
+
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = env("DEBUG")
 

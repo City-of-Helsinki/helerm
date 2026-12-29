@@ -1,0 +1,159 @@
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+import requests
+
+from metarecord.importer.system_catalog import SystemCatalogRecord
+from metarecord.management.commands.sync_servicenow_systems import (
+    PAGE_SIZE,
+    REGISTER_QUERY,
+    REQUEST_TIMEOUT,
+    TABLE_API_FIELDS,
+    TABLE_API_PATH,
+    ServiceNowClient,
+)
+from metarecord.models import SystemCatalogEntry
+
+
+def _row(key="SYS-1000", name="Finance system", state="Tuotannossa", **values):
+    return {
+        "x_dho_app_portf_unique_id": key,
+        "name": name,
+        "x_dho_app_portf_logical_name": "Finance",
+        "x_dho_app_portf_alias": "finance",
+        "x_dho_app_portf_state": state,
+        **values,
+    }
+
+
+def _configure_settings(settings):
+    settings.SERVICENOW_URL = "https://servicenow.example"
+    settings.SERVICENOW_USERNAME = "test-user"
+    settings.SERVICENOW_PASSWORD = "test-password"
+
+
+def test_servicenow_source_sends_configured_read_request(requests_mock, settings):
+    _configure_settings(settings)
+    endpoint = f"https://servicenow.example{TABLE_API_PATH}"
+    requests_mock.get(endpoint, json={"result": [_row()]})
+
+    records = ServiceNowClient().fetch_system_catalog_records()
+
+    assert len(records) == 1
+    assert isinstance(records[0], SystemCatalogRecord)
+    request = requests_mock.last_request
+    assert request.method == "GET"
+    assert request.url.startswith(endpoint)
+    assert parse_qs(urlsplit(request.url).query) == {
+        "sysparm_query": [REGISTER_QUERY],
+        "sysparm_fields": [TABLE_API_FIELDS],
+        "sysparm_display_value": ["false"],
+        "sysparm_exclude_reference_link": ["true"],
+        "sysparm_limit": [str(PAGE_SIZE)],
+        "sysparm_offset": ["0"],
+    }
+    assert request.headers["Authorization"] == (
+        "Basic dGVzdC11c2VyOnRlc3QtcGFzc3dvcmQ="
+    )
+    assert request.timeout == REQUEST_TIMEOUT
+
+
+def test_servicenow_source_fetches_every_page(requests_mock, settings):
+    _configure_settings(settings)
+    first_page = [_row(key=f"SYS-{index}") for index in range(PAGE_SIZE)]
+    second_page = [_row(key=f"SYS-{PAGE_SIZE}")]
+    requests_mock.get(
+        f"https://servicenow.example{TABLE_API_PATH}",
+        response_list=[
+            {"json": {"result": first_page}},
+            {"json": {"result": second_page}},
+        ],
+    )
+
+    records = ServiceNowClient().fetch_system_catalog_records()
+
+    assert len(records) == PAGE_SIZE + 1
+    assert [
+        request.qs["sysparm_offset"][0] for request in requests_mock.request_history
+    ] == [
+        "0",
+        str(PAGE_SIZE),
+    ]
+    assert records[-1].key == f"SYS-{PAGE_SIZE}"
+
+
+def test_servicenow_source_maps_states_and_keeps_shared_application_ids(
+    requests_mock, settings
+):
+    _configure_settings(settings)
+    rows = [
+        _row(key="SYS-1", state="Tuotannossa", x_dho_app_portf_application_id="42"),
+        _row(
+            key="SYS-2",
+            state="Kehityksessä",
+            x_dho_app_portf_application_id="42",
+        ),
+        _row(key="SYS-3", state="Poistettu"),
+        _row(key="SYS-4", state="Poistumassa", x_dho_app_portf_application_id="42"),
+        _row(key="SYS-5", state=""),
+    ]
+    requests_mock.get(
+        f"https://servicenow.example{TABLE_API_PATH}",
+        json={"result": rows},
+    )
+
+    records = ServiceNowClient().fetch_system_catalog_records()
+
+    assert [record.key for record in records] == [
+        "SYS-1",
+        "SYS-3",
+        "SYS-4",
+        "SYS-5",
+    ]
+    assert [record.state for record in records] == [
+        SystemCatalogEntry.State.IN_USE,
+        SystemCatalogEntry.State.WITHDRAWN,
+        SystemCatalogEntry.State.IN_USE,
+        SystemCatalogEntry.State.IN_USE,
+    ]
+    assert records[0].name == "Finance system"
+    assert records[0].logical_name == "Finance"
+    assert records[0].alias == "finance"
+
+
+@pytest.mark.parametrize(
+    ("failure", "expected_error"),
+    (
+        ("connection", requests.ConnectionError),
+        ("timeout", requests.Timeout),
+        ("status", requests.HTTPError),
+    ),
+)
+def test_servicenow_source_raises_when_a_later_page_fails(
+    requests_mock, settings, failure, expected_error
+):
+    _configure_settings(settings)
+    first_page = [_row(key=f"SYS-{index}") for index in range(PAGE_SIZE)]
+    if failure == "connection":
+        later_response = {"exc": requests.ConnectionError("connection failed")}
+    elif failure == "timeout":
+        later_response = {"exc": requests.Timeout("request timed out")}
+    else:
+        later_response = {"status_code": 500}
+    requests_mock.get(
+        f"https://servicenow.example{TABLE_API_PATH}",
+        response_list=[
+            {"json": {"result": first_page}},
+            later_response,
+        ],
+    )
+
+    with pytest.raises(expected_error):
+        ServiceNowClient().fetch_system_catalog_records()
+
+    assert [
+        request.qs["sysparm_offset"][0] for request in requests_mock.request_history
+    ] == [
+        "0",
+        str(PAGE_SIZE),
+    ]

@@ -39,6 +39,7 @@ dev = [
     "pytest",
     "pytest-cov",
     "pytest-django",
+    "requests-mock>=1.12.1",
 ]
 prod = [
     "uwsgi",
