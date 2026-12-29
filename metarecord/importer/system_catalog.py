@@ -1,6 +1,9 @@
 import re
 from dataclasses import dataclass
 
+from django.db import transaction
+
+from metarecord.models import SystemCatalogEntry
 from metarecord.models.predefined_attributes import (
     KEYWORD_MAX_LENGTH,
     SYSTEM_CATALOG_KEY_MAX_LENGTH,
@@ -16,6 +19,13 @@ class SystemCatalogRecord:
     logical_name: str
     alias: str
     state: str
+
+
+@dataclass(frozen=True)
+class SystemCatalogImportResult:
+    created: int
+    updated: int
+    missing: int
 
 
 def validate_system_catalog_records(records: list[SystemCatalogRecord]) -> None:
@@ -58,3 +68,58 @@ def validate_system_catalog_records(records: list[SystemCatalogRecord]) -> None:
                 raise ValueError(
                     f"{location}: {field_name} exceeds {KEYWORD_MAX_LENGTH} characters."
                 )
+
+
+def import_system_catalog_records(
+    records: list[SystemCatalogRecord],
+) -> SystemCatalogImportResult:
+    validate_system_catalog_records(records)
+
+    created = 0
+    updated = 0
+    missing = 0
+
+    with transaction.atomic():
+        existing_entries = {
+            entry.key: entry
+            for entry in SystemCatalogEntry.objects.filter(
+                source=SystemCatalogEntry.Source.SERVICENOW
+            )
+        }
+
+        for record in records:
+            entry = existing_entries.pop(record.key, None)
+            if entry is None:
+                SystemCatalogEntry.objects.create(
+                    source=SystemCatalogEntry.Source.SERVICENOW,
+                    key=record.key,
+                    name=record.name,
+                    logical_name=record.logical_name,
+                    alias=record.alias,
+                    state=record.state,
+                )
+                created += 1
+                continue
+
+            changed = False
+            for field_name in ("name", "logical_name", "alias", "state"):
+                value = getattr(record, field_name)
+                if getattr(entry, field_name) != value:
+                    setattr(entry, field_name, value)
+                    changed = True
+
+            if changed:
+                entry.save()
+                updated += 1
+
+        for entry in existing_entries.values():
+            if entry.state != SystemCatalogEntry.State.MISSING:
+                entry.state = SystemCatalogEntry.State.MISSING
+                entry.save()
+                missing += 1
+
+    return SystemCatalogImportResult(
+        created=created,
+        updated=updated,
+        missing=missing,
+    )

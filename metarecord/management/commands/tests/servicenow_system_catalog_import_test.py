@@ -2,9 +2,12 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 import requests
+from auditlog.models import LogEntry
 
 from metarecord.importer.system_catalog import (
+    SystemCatalogImportResult,
     SystemCatalogRecord,
+    import_system_catalog_records,
     validate_system_catalog_records,
 )
 from metarecord.management.commands.sync_servicenow_systems import (
@@ -33,6 +36,16 @@ def _configure_settings(settings):
     settings.SERVICENOW_URL = "https://servicenow.example"
     settings.SERVICENOW_USERNAME = "test-user"
     settings.SERVICENOW_PASSWORD = "test-password"
+
+
+def _catalog_record(
+    key="SYS-1000",
+    name="Finance system",
+    logical_name="Finance",
+    alias="finance",
+    state=SystemCatalogEntry.State.IN_USE,
+):
+    return SystemCatalogRecord(key, name, logical_name, alias, state)
 
 
 def test_servicenow_source_sends_configured_read_request(requests_mock, settings):
@@ -135,6 +148,254 @@ def test_validate_system_catalog_records_accepts_valid_records():
 
     assert validate_system_catalog_records(records) is None
     assert records[0].name == " Finance "
+
+
+@pytest.mark.django_db
+def test_import_system_catalog_records_creates_entry_with_source_values():
+    result = import_system_catalog_records(
+        [_catalog_record(state=SystemCatalogEntry.State.WITHDRAWN)]
+    )
+
+    entry = SystemCatalogEntry.objects.get(key="SYS-1000")
+    assert entry.source == SystemCatalogEntry.Source.SERVICENOW
+    assert entry.key == "SYS-1000"
+    assert entry.name == "Finance system"
+    assert entry.logical_name == "Finance"
+    assert entry.alias == "finance"
+    assert entry.state == SystemCatalogEntry.State.WITHDRAWN
+    assert result == SystemCatalogImportResult(created=1, updated=0, missing=0)
+
+
+@pytest.mark.django_db
+def test_import_system_catalog_records_preserves_empty_optional_values():
+    import_system_catalog_records([_catalog_record(logical_name="", alias="")])
+
+    entry = SystemCatalogEntry.objects.get(key="SYS-1000")
+    assert entry.logical_name == ""
+    assert entry.alias == ""
+
+
+@pytest.mark.django_db
+def test_import_system_catalog_records_updates_existing_entry_without_changing_key():
+    entry = SystemCatalogEntry.objects.create(
+        source=SystemCatalogEntry.Source.SERVICENOW,
+        key="SYS-1000",
+        name="Old name",
+        logical_name="Old logical name",
+        alias="old",
+        state=SystemCatalogEntry.State.MISSING,
+    )
+
+    result = import_system_catalog_records(
+        [_catalog_record(name="New name", logical_name="New logical name")]
+    )
+
+    entry.refresh_from_db()
+    assert entry.key == "SYS-1000"
+    assert entry.name == "New name"
+    assert entry.logical_name == "New logical name"
+    assert entry.alias == "finance"
+    assert entry.state == SystemCatalogEntry.State.IN_USE
+    assert result == SystemCatalogImportResult(created=0, updated=1, missing=0)
+
+
+@pytest.mark.django_db
+def test_import_system_catalog_records_marks_absent_entries_missing_without_deleting():
+    absent_entry = SystemCatalogEntry.objects.create(
+        source=SystemCatalogEntry.Source.SERVICENOW,
+        key="SYS-1001",
+        name="Absent system",
+    )
+
+    result = import_system_catalog_records([_catalog_record()])
+
+    absent_entry.refresh_from_db()
+    assert absent_entry.state == SystemCatalogEntry.State.MISSING
+    assert SystemCatalogEntry.objects.filter(pk=absent_entry.pk).exists()
+    assert result == SystemCatalogImportResult(created=1, updated=0, missing=1)
+
+
+@pytest.mark.django_db
+def test_import_system_catalog_records_marks_development_entry_missing(
+    requests_mock, settings
+):
+    development_entry = SystemCatalogEntry.objects.create(
+        source=SystemCatalogEntry.Source.SERVICENOW,
+        key="SYS-1001",
+        name="Development system",
+    )
+    _configure_settings(settings)
+    requests_mock.get(
+        f"https://servicenow.example{TABLE_API_PATH}",
+        json={
+            "result": [
+                _row(key="SYS-1001", state="Kehityksessä"),
+                _row(key="SYS-1002"),
+            ]
+        },
+    )
+
+    records = ServiceNowClient().fetch_system_catalog_records()
+    result = import_system_catalog_records(records)
+
+    development_entry.refresh_from_db()
+    assert development_entry.state == SystemCatalogEntry.State.MISSING
+    assert result == SystemCatalogImportResult(created=1, updated=0, missing=1)
+
+
+@pytest.mark.django_db
+def test_import_system_catalog_records_leaves_manual_entries_unchanged():
+    manual_entry = SystemCatalogEntry.objects.create(
+        source=SystemCatalogEntry.Source.MANUAL,
+        key="TOJ-0001",
+        name="Manual system",
+        logical_name="Manual logical name",
+        alias="manual",
+        state=SystemCatalogEntry.State.RETIRED,
+    )
+    original_values = (
+        manual_entry.pk,
+        manual_entry.source,
+        manual_entry.key,
+        manual_entry.name,
+        manual_entry.logical_name,
+        manual_entry.alias,
+        manual_entry.state,
+        manual_entry.created_at,
+        manual_entry.modified_at,
+    )
+
+    import_system_catalog_records([_catalog_record()])
+
+    manual_entry.refresh_from_db()
+    assert (
+        manual_entry.pk,
+        manual_entry.source,
+        manual_entry.key,
+        manual_entry.name,
+        manual_entry.logical_name,
+        manual_entry.alias,
+        manual_entry.state,
+        manual_entry.created_at,
+        manual_entry.modified_at,
+    ) == original_values
+
+
+@pytest.mark.django_db
+def test_import_system_catalog_records_restores_state_for_returned_missing_entry():
+    entry = SystemCatalogEntry.objects.create(
+        source=SystemCatalogEntry.Source.SERVICENOW,
+        key="SYS-1000",
+        name="Finance system",
+        state=SystemCatalogEntry.State.MISSING,
+    )
+
+    result = import_system_catalog_records(
+        [_catalog_record(state=SystemCatalogEntry.State.WITHDRAWN)]
+    )
+
+    entry.refresh_from_db()
+    assert entry.state == SystemCatalogEntry.State.WITHDRAWN
+    assert result == SystemCatalogImportResult(created=0, updated=1, missing=0)
+
+
+@pytest.mark.django_db
+def test_import_system_catalog_records_does_not_save_unchanged_entry(monkeypatch):
+    entry = SystemCatalogEntry.objects.create(
+        source=SystemCatalogEntry.Source.SERVICENOW,
+        key="SYS-1000",
+        name="Finance system",
+        logical_name="Finance",
+        alias="finance",
+        state=SystemCatalogEntry.State.IN_USE,
+    )
+    audit_entries = LogEntry.objects.filter(
+        content_type__app_label="metarecord",
+        content_type__model="systemcatalogentry",
+        object_pk=str(entry.pk),
+    )
+    original_save = SystemCatalogEntry.save
+    saved_keys = []
+
+    def track_save(self, *args, **kwargs):
+        saved_keys.append(self.key)
+        return original_save(self, *args, **kwargs)
+
+    monkeypatch.setattr(SystemCatalogEntry, "save", track_save)
+    audit_entry_count = audit_entries.count()
+    assert audit_entry_count == 1
+
+    result = import_system_catalog_records([_catalog_record()])
+
+    assert saved_keys == []
+    assert audit_entries.count() == audit_entry_count
+    assert result == SystemCatalogImportResult(created=0, updated=0, missing=0)
+
+
+@pytest.mark.django_db
+def test_import_system_catalog_records_rolls_back_all_changes_on_write_failure(
+    monkeypatch,
+):
+    first_entry = SystemCatalogEntry.objects.create(
+        source=SystemCatalogEntry.Source.SERVICENOW,
+        key="SYS-1000",
+        name="Old first name",
+    )
+    second_entry = SystemCatalogEntry.objects.create(
+        source=SystemCatalogEntry.Source.SERVICENOW,
+        key="SYS-1001",
+        name="Old second name",
+    )
+    initial_values = [
+        (
+            entry.pk,
+            entry.source,
+            entry.key,
+            entry.name,
+            entry.logical_name,
+            entry.alias,
+            entry.state,
+            entry.created_at,
+            entry.modified_at,
+        )
+        for entry in (first_entry, second_entry)
+    ]
+    original_save = SystemCatalogEntry.save
+    written_keys = []
+
+    def fail_on_second_entry(self, *args, **kwargs):
+        if self.key == "SYS-1001":
+            raise RuntimeError("simulated write failure")
+        written_keys.append(self.key)
+        return original_save(self, *args, **kwargs)
+
+    monkeypatch.setattr(SystemCatalogEntry, "save", fail_on_second_entry)
+
+    with pytest.raises(RuntimeError, match="simulated write failure"):
+        import_system_catalog_records(
+            [
+                _catalog_record(key="SYS-1000", name="New first name"),
+                _catalog_record(key="SYS-1001", name="New second name"),
+            ]
+        )
+
+    first_entry.refresh_from_db()
+    second_entry.refresh_from_db()
+    assert written_keys == ["SYS-1000"]
+    assert [
+        (
+            entry.pk,
+            entry.source,
+            entry.key,
+            entry.name,
+            entry.logical_name,
+            entry.alias,
+            entry.state,
+            entry.created_at,
+            entry.modified_at,
+        )
+        for entry in (first_entry, second_entry)
+    ] == initial_values
 
 
 def test_servicenow_source_fetches_every_page(requests_mock, settings):
