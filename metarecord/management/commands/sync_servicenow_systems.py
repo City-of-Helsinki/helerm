@@ -1,10 +1,17 @@
+import logging
 from typing import Mapping
 
 import requests
 from django.conf import settings
+from django.core.management.base import BaseCommand, CommandError
 
-from metarecord.importer.system_catalog import SystemCatalogRecord
+from metarecord.importer.system_catalog import (
+    SystemCatalogRecord,
+    import_system_catalog_records,
+)
 from metarecord.models import SystemCatalogEntry
+
+logger = logging.getLogger(__name__)
 
 TABLE_API_PATH = "/api/now/table/cmdb_ci_business_app"
 REGISTER_QUERY = (
@@ -78,3 +85,29 @@ class ServiceNowClient:
             offset += PAGE_SIZE
 
         return _records_from_rows(rows)
+
+
+class Command(BaseCommand):
+    help = "Sync the system catalog from ServiceNow"
+
+    def handle(self, *args, **options):
+        try:
+            if not settings.SERVICENOW_URL:
+                raise ValueError("SERVICENOW_URL is not configured.")
+
+            records = ServiceNowClient().fetch_system_catalog_records()
+            result = import_system_catalog_records(records)
+        except Exception as error:
+            logger.exception("ServiceNow system catalog sync failed")
+            raise CommandError(
+                f"ServiceNow system catalog sync failed: {error}"
+            ) from error
+
+        self.stdout.write(
+            self.style.SUCCESS(
+                "ServiceNow system catalog sync completed: "
+                f"created={result.created}, "
+                f"updated={result.updated}, "
+                f"missing={result.missing}"
+            )
+        )

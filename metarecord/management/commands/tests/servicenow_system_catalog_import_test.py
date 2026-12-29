@@ -1,8 +1,12 @@
+import logging
+from io import StringIO
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 import requests
 from auditlog.models import LogEntry
+from django.core.management import call_command
+from django.db import connections
 
 from metarecord.importer.system_catalog import (
     SystemCatalogImportResult,
@@ -10,6 +14,7 @@ from metarecord.importer.system_catalog import (
     import_system_catalog_records,
     validate_system_catalog_records,
 )
+from metarecord.management.commands import sync_servicenow_systems
 from metarecord.management.commands.sync_servicenow_systems import (
     PAGE_SIZE,
     REGISTER_QUERY,
@@ -71,6 +76,12 @@ def test_servicenow_source_sends_configured_read_request(requests_mock, settings
         "Basic dGVzdC11c2VyOnRlc3QtcGFzc3dvcmQ="
     )
     assert request.timeout == REQUEST_TIMEOUT
+
+
+def _run_command_from_argv(monkeypatch):
+    monkeypatch.setattr(connections, "close_all", lambda: None)
+    command = sync_servicenow_systems.Command()
+    command.run_from_argv(["manage.py", "sync_servicenow_systems"])
 
 
 def test_validate_system_catalog_records_rejects_empty_register():
@@ -497,3 +508,116 @@ def test_servicenow_source_raises_when_a_later_page_fails(
         "0",
         str(PAGE_SIZE),
     ]
+
+
+@pytest.mark.django_db
+def test_sync_servicenow_systems_command_imports_records_and_prints_success_summary(
+    requests_mock, settings
+):
+    _configure_settings(settings)
+    requests_mock.get(
+        f"https://servicenow.example{TABLE_API_PATH}",
+        json={"result": [_row()]},
+    )
+
+    output = StringIO()
+    call_command("sync_servicenow_systems", stdout=output, no_color=True)
+
+    entry = SystemCatalogEntry.objects.get(key="SYS-1000")
+    assert entry.source == SystemCatalogEntry.Source.SERVICENOW
+    assert entry.name == "Finance system"
+    assert output.getvalue().strip() == (
+        "ServiceNow system catalog sync completed: created=1, updated=0, missing=0"
+    )
+
+
+@pytest.mark.django_db
+def test_sync_servicenow_systems_command_does_not_change_catalog_on_later_page_error(
+    requests_mock, settings, monkeypatch, caplog
+):
+    _configure_settings(settings)
+    monkeypatch.setattr(sync_servicenow_systems, "PAGE_SIZE", 1)
+    entry = SystemCatalogEntry.objects.create(
+        source=SystemCatalogEntry.Source.SERVICENOW,
+        key="SYS-1000",
+        name="Original name",
+    )
+    requests_mock.get(
+        f"https://servicenow.example{TABLE_API_PATH}",
+        response_list=[
+            {"json": {"result": [_row(name="Updated name")]}},
+            {"exc": requests.Timeout("later page failed")},
+        ],
+    )
+
+    with caplog.at_level(logging.ERROR):
+        with pytest.raises(SystemExit) as error:
+            _run_command_from_argv(monkeypatch)
+
+    assert error.value.code != 0
+    entry.refresh_from_db()
+    assert entry.name == "Original name"
+    assert entry.state == SystemCatalogEntry.State.IN_USE
+    assert SystemCatalogEntry.objects.count() == 1
+    assert any(record.exc_info for record in caplog.records)
+    assert "later page failed" in caplog.text
+    assert "ServiceNow system catalog sync failed" in caplog.text
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("rows", "error"),
+    (
+        ([], "system register is empty"),
+        ([_row(key="invalid")], "key must start with 'SYS-'"),
+    ),
+)
+def test_sync_servicenow_systems_command_does_not_change_catalog_on_invalid_register(
+    requests_mock, settings, monkeypatch, caplog, rows, error
+):
+    _configure_settings(settings)
+    requests_mock.get(
+        f"https://servicenow.example{TABLE_API_PATH}",
+        json={"result": rows},
+    )
+    entry = SystemCatalogEntry.objects.create(
+        source=SystemCatalogEntry.Source.SERVICENOW,
+        key="SYS-1000",
+        name="Original name",
+    )
+
+    with caplog.at_level(logging.ERROR):
+        with pytest.raises(SystemExit) as exit_error:
+            _run_command_from_argv(monkeypatch)
+
+    assert exit_error.value.code != 0
+    entry.refresh_from_db()
+    assert entry.name == "Original name"
+    assert entry.state == SystemCatalogEntry.State.IN_USE
+    assert SystemCatalogEntry.objects.count() == 1
+    assert any(record.exc_info for record in caplog.records)
+    assert error in caplog.text
+    assert "ServiceNow system catalog sync failed" in caplog.text
+
+
+@pytest.mark.django_db
+def test_sync_servicenow_systems_command_fails_clearly_without_url(
+    settings, monkeypatch, caplog
+):
+    settings.SERVICENOW_URL = ""
+    entry = SystemCatalogEntry.objects.create(
+        source=SystemCatalogEntry.Source.SERVICENOW,
+        key="SYS-1000",
+        name="Original name",
+    )
+
+    with caplog.at_level(logging.ERROR):
+        with pytest.raises(SystemExit) as error:
+            _run_command_from_argv(monkeypatch)
+
+    assert error.value.code != 0
+    entry.refresh_from_db()
+    assert entry.name == "Original name"
+    assert entry.state == SystemCatalogEntry.State.IN_USE
+    assert any(record.exc_info for record in caplog.records)
+    assert "SERVICENOW_URL is not configured" in caplog.text
