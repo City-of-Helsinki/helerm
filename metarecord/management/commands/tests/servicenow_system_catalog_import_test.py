@@ -3,7 +3,10 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 import requests
 
-from metarecord.importer.system_catalog import SystemCatalogRecord
+from metarecord.importer.system_catalog import (
+    SystemCatalogRecord,
+    validate_system_catalog_records,
+)
 from metarecord.management.commands.sync_servicenow_systems import (
     PAGE_SIZE,
     REGISTER_QUERY,
@@ -36,7 +39,6 @@ def test_servicenow_source_sends_configured_read_request(requests_mock, settings
     _configure_settings(settings)
     endpoint = f"https://servicenow.example{TABLE_API_PATH}"
     requests_mock.get(endpoint, json={"result": [_row()]})
-
     records = ServiceNowClient().fetch_system_catalog_records()
 
     assert len(records) == 1
@@ -56,6 +58,83 @@ def test_servicenow_source_sends_configured_read_request(requests_mock, settings
         "Basic dGVzdC11c2VyOnRlc3QtcGFzc3dvcmQ="
     )
     assert request.timeout == REQUEST_TIMEOUT
+
+
+def test_validate_system_catalog_records_rejects_empty_register():
+    with pytest.raises(ValueError, match="ServiceNow system register is empty"):
+        validate_system_catalog_records([])
+
+
+def test_validate_system_catalog_records_checks_key_length():
+    valid_key = "SYS-" + "1" * 60
+    valid_record = SystemCatalogRecord(valid_key, "Finance", "", "", "in_use")
+    assert validate_system_catalog_records([valid_record]) is None
+
+    overlong_key = "SYS-" + "1" * 61
+    overlong_record = SystemCatalogRecord(overlong_key, "Finance", "", "", "in_use")
+    with pytest.raises(ValueError, match="key exceeds 64 characters"):
+        validate_system_catalog_records([overlong_record])
+
+
+@pytest.mark.parametrize("name", (" ", "\t\n"))
+def test_validate_system_catalog_records_rejects_whitespace_only_name(name):
+    record = SystemCatalogRecord("SYS-1", name, "", "", "in_use")
+
+    with pytest.raises(
+        ValueError, match=r"row 1 \(key 'SYS-1'\): name must not be empty"
+    ):
+        validate_system_catalog_records([record])
+
+
+@pytest.mark.parametrize(
+    ("record", "error"),
+    (
+        (
+            SystemCatalogRecord("SYS-invalid", "Finance", "", "", "in_use"),
+            r"row 1 \(key 'SYS-invalid'\).*SYS-.*digits",
+        ),
+        (
+            SystemCatalogRecord("SYS-1", "", "", "", "in_use"),
+            r"row 1 \(key 'SYS-1'\): name must not be empty",
+        ),
+        (
+            SystemCatalogRecord("SYS-1", "x" * 257, "", "", "in_use"),
+            r"row 1 \(key 'SYS-1'\): name exceeds 256",
+        ),
+        (
+            SystemCatalogRecord("SYS-1", "Finance", "x" * 257, "", "in_use"),
+            r"row 1 \(key 'SYS-1'\): logical_name exceeds 256",
+        ),
+        (
+            SystemCatalogRecord("SYS-1", "Finance", "", "x" * 257, "in_use"),
+            r"row 1 \(key 'SYS-1'\): alias exceeds 256",
+        ),
+    ),
+)
+def test_validate_system_catalog_records_rejects_invalid_row(record, error):
+    with pytest.raises(ValueError, match=error):
+        validate_system_catalog_records([record])
+
+
+def test_validate_system_catalog_records_identifies_both_duplicate_rows():
+    records = [
+        SystemCatalogRecord("SYS-1", "Finance", "", "", "in_use"),
+        SystemCatalogRecord("SYS-2", "HR", "", "", "in_use"),
+        SystemCatalogRecord("SYS-1", "Finance duplicate", "", "", "in_use"),
+    ]
+
+    with pytest.raises(ValueError, match=r"Rows 1 and 3 have duplicate key 'SYS-1'"):
+        validate_system_catalog_records(records)
+
+
+def test_validate_system_catalog_records_accepts_valid_records():
+    records = [
+        SystemCatalogRecord("SYS-1", " Finance ", "x" * 256, "x" * 256, "in_use"),
+        SystemCatalogRecord("SYS-2", "HR", "x" * 256, "x" * 256, "withdrawn"),
+    ]
+
+    assert validate_system_catalog_records(records) is None
+    assert records[0].name == " Finance "
 
 
 def test_servicenow_source_fetches_every_page(requests_mock, settings):
