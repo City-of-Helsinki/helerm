@@ -6,3 +6,4 @@ from .classification import ClassificationAdmin  # noqa
 from .function import FunctionAdmin  # noqa
 from .phase import PhaseAdmin  # noqa
 from .record import RecordAdmin  # noqa
+from .system_catalog import SystemCatalogEntryAdmin  # noqa
