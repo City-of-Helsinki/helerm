@@ -8,7 +8,29 @@ SYSTEM_FIELD_IDENTIFIERS = (
     "ArchivingSystem",
 )
 
-HIDDEN_ATTRIBUTE_IDENTIFIERS = ("InformationSystem", *SYSTEM_FIELD_IDENTIFIERS)
+REMOVED_ATTRIBUTE_IDENTIFIERS = ("InformationSystem",)
+REDUCED_ATTRIBUTE_IDENTIFIERS = SYSTEM_FIELD_IDENTIFIERS
+HIDDEN_ATTRIBUTE_IDENTIFIERS = (
+    *REMOVED_ATTRIBUTE_IDENTIFIERS,
+    *REDUCED_ATTRIBUTE_IDENTIFIERS,
+)
+
+
+def get_public_system_field_value(value):
+    if not isinstance(value, list):
+        return None
+
+    public_value = []
+    for system in value:
+        if not isinstance(system, dict):
+            continue
+
+        logical_name = system.get("logical_name")
+        if isinstance(logical_name, str) and logical_name:
+            public_value.append({"logical_name": logical_name})
+
+    return public_value or None
+
 
 PREDEFINED_ATTRIBUTES = [
     {
