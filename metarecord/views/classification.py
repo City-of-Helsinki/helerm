@@ -6,7 +6,11 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers, viewsets
 
 from metarecord.models import Classification, Function
-from metarecord.models.predefined_attributes import HIDDEN_ATTRIBUTE_IDENTIFIERS
+from metarecord.models.predefined_attributes import (
+    REDUCED_ATTRIBUTE_IDENTIFIERS,
+    REMOVED_ATTRIBUTE_IDENTIFIERS,
+    get_public_system_field_value,
+)
 from metarecord.views.base import ClassificationRelationSerializer
 from metarecord.views.function import PhaseSerializer
 
@@ -105,6 +109,18 @@ class ClassificationSerializer(serializers.ModelSerializer):
 
         return data
 
+    def _get_public_function_attributes(self, function_attributes):
+        public_attributes = {}
+        for identifier, value in function_attributes.items():
+            if identifier in REMOVED_ATTRIBUTE_IDENTIFIERS:
+                continue
+            if identifier in REDUCED_ATTRIBUTE_IDENTIFIERS:
+                value = get_public_system_field_value(value)
+                if value is None:
+                    continue
+            public_attributes[identifier] = value
+        return public_attributes
+
     def _get_phases(self, obj):
         phases = None
         function = self._get_function(obj)
@@ -157,11 +173,9 @@ class ClassificationSerializer(serializers.ModelSerializer):
                 data.pop("description_internal", None)
                 data.pop("additional_information", None)
                 if function_attributes := data.get("function_attributes"):
-                    data["function_attributes"] = {
-                        identifier: value
-                        for identifier, value in function_attributes.items()
-                        if identifier not in HIDDEN_ATTRIBUTE_IDENTIFIERS
-                    }
+                    data["function_attributes"] = self._get_public_function_attributes(
+                        function_attributes
+                    )
 
         return data
 

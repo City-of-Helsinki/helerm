@@ -23,6 +23,9 @@ SYSTEM_SELECTIONS = (
     {"key": "SYS-1", "name": "System one", "logical_name": "Logical one"},
     {"key": "SYS-2", "name": "System two", "logical_name": "Logical two"},
 )
+SYSTEM_SELECTIONS_WITHOUT_LOGICAL_NAMES = tuple(
+    {**system, "logical_name": ""} for system in SYSTEM_SELECTIONS
+)
 SYSTEM_FIELD_VALUES = (
     pytest.param(
         [{"key": "SYS-1", "name": "System one", "logical_name": "Logical one"}],
@@ -72,9 +75,9 @@ def _set_only_system_attribute(
         element.save(update_fields=("attributes",))
 
 
-def _system_field_attributes(level):
+def _system_field_attributes(level, system_selections=SYSTEM_SELECTIONS):
     return {
-        identifier: [dict(system) for system in SYSTEM_SELECTIONS]
+        identifier: [dict(system) for system in system_selections]
         for identifier, levels in SYSTEM_FIELD_LEVELS.items()
         if level in levels
     }
@@ -714,32 +717,69 @@ def test_system_filter_has_no_effect_for_unauthenticated_users(
     }
 
 
-def _assert_system_field_visibility(attributes, level, authenticated):
-    expected = _system_field_attributes(level)
+def _assert_system_field_visibility(
+    attributes, level, authenticated, system_selections=SYSTEM_SELECTIONS
+):
+    expected = _system_field_attributes(level, system_selections)
     if authenticated:
-        assert {
-            identifier: attributes[identifier] for identifier in expected
-        } == expected
+        visible = expected
     else:
-        assert not expected.keys() & attributes.keys()
+        visible = {
+            identifier: [
+                {"logical_name": system["logical_name"]}
+                for system in systems
+                if system["logical_name"]
+            ]
+            for identifier, systems in expected.items()
+            if any(system["logical_name"] for system in systems)
+        }
+
+    assert {identifier: attributes[identifier] for identifier in visible} == visible
+    assert not (expected.keys() - visible.keys()) & attributes.keys()
 
 
-def _assert_nested_system_field_visibility(data, authenticated):
-    _assert_system_field_visibility(data["attributes"], "function", authenticated)
+def _assert_no_private_system_details(data):
+    response_text = str(data)
+    for system in SYSTEM_SELECTIONS:
+        assert system["name"] not in response_text
+        assert system["key"] not in response_text
+    assert "InformationSystem" not in response_text
+    assert "private legacy system text" not in response_text
+
+
+def _assert_nested_system_field_visibility(
+    data, authenticated, system_selections=SYSTEM_SELECTIONS
+):
+    _assert_system_field_visibility(
+        data["attributes"], "function", authenticated, system_selections
+    )
     assert len(data["phases"]) == 1
     phase_data = data["phases"][0]
-    _assert_system_field_visibility(phase_data["attributes"], "phase", authenticated)
+    _assert_system_field_visibility(
+        phase_data["attributes"], "phase", authenticated, system_selections
+    )
     assert len(phase_data["actions"]) == 1
     action_data = phase_data["actions"][0]
-    _assert_system_field_visibility(action_data["attributes"], "action", authenticated)
+    _assert_system_field_visibility(
+        action_data["attributes"], "action", authenticated, system_selections
+    )
     assert len(action_data["records"]) == 1
     record_data = action_data["records"][0]
-    _assert_system_field_visibility(record_data["attributes"], "record", authenticated)
+    _assert_system_field_visibility(
+        record_data["attributes"], "record", authenticated, system_selections
+    )
+    if not authenticated:
+        _assert_no_private_system_details(data)
 
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("authenticated", (False, True))
-def test_system_fields_are_hidden_only_from_unauthenticated_api_responses(
+@pytest.mark.parametrize(
+    "system_selections",
+    (SYSTEM_SELECTIONS, SYSTEM_SELECTIONS_WITHOUT_LOGICAL_NAMES),
+    ids=("with-logical-names", "without-logical-names"),
+)
+def test_system_fields_are_reduced_for_unauthenticated_api_responses(
     api_client,
     user_api_client,
     function,
@@ -749,20 +789,26 @@ def test_system_fields_are_hidden_only_from_unauthenticated_api_responses(
     classification,
     template,
     authenticated,
+    system_selections,
 ):
     client = user_api_client if authenticated else api_client
     assert not user_api_client.user.has_perm(Function.CAN_EDIT)
 
     function.state = Function.APPROVED
-    function.attributes = _system_field_attributes("function")
+    function.attributes = _system_field_attributes("function", system_selections)
+    function.attributes["InformationSystem"] = "private legacy system text"
     function.save(update_fields=("state", "attributes"))
-    phase.attributes = _system_field_attributes("phase")
+    phase.attributes = _system_field_attributes("phase", system_selections)
+    phase.attributes["InformationSystem"] = "private legacy system text"
     phase.save(update_fields=("attributes",))
-    action.attributes = _system_field_attributes("action")
+    action.attributes = _system_field_attributes("action", system_selections)
+    action.attributes["InformationSystem"] = "private legacy system text"
     action.save(update_fields=("attributes",))
-    record.attributes = _system_field_attributes("record")
+    record.attributes = _system_field_attributes("record", system_selections)
+    record.attributes["InformationSystem"] = "private legacy system text"
     record.save(update_fields=("attributes",))
-    template.attributes = _system_field_attributes("function")
+    template.attributes = _system_field_attributes("function", system_selections)
+    template.attributes["InformationSystem"] = "private legacy system text"
     template.save(update_fields=("attributes",))
 
     function_list = client.get(FUNCTION_LIST_URL)
@@ -773,18 +819,27 @@ def test_system_fields_are_hidden_only_from_unauthenticated_api_responses(
         if item["id"] == function.uuid.hex
     )
     _assert_system_field_visibility(
-        function_list_data["attributes"], "function", authenticated
+        function_list_data["attributes"],
+        "function",
+        authenticated,
+        system_selections,
     )
+    if not authenticated:
+        _assert_no_private_system_details(function_list_data)
 
     function_detail = client.get(_function_detail_url(function))
     assert function_detail.status_code == 200
-    _assert_nested_system_field_visibility(function_detail.data, authenticated)
+    _assert_nested_system_field_visibility(
+        function_detail.data, authenticated, system_selections
+    )
 
     record_detail = client.get(reverse("record-detail", kwargs={"uuid": record.uuid}))
     assert record_detail.status_code == 200
     _assert_system_field_visibility(
-        record_detail.data["attributes"], "record", authenticated
+        record_detail.data["attributes"], "record", authenticated, system_selections
     )
+    if not authenticated:
+        _assert_no_private_system_details(record_detail.data)
 
     classification_detail_url = reverse(
         "classification-detail", kwargs={"uuid": classification.uuid}
@@ -792,16 +847,26 @@ def test_system_fields_are_hidden_only_from_unauthenticated_api_responses(
     classification_detail = client.get(classification_detail_url)
     assert classification_detail.status_code == 200
     _assert_system_field_visibility(
-        classification_detail.data["function_attributes"], "function", authenticated
+        classification_detail.data["function_attributes"],
+        "function",
+        authenticated,
+        system_selections,
     )
+    if not authenticated:
+        _assert_no_private_system_details(classification_detail.data)
 
     related_classification = client.get(
         classification_detail_url, {"include_related": "true"}
     )
     assert related_classification.status_code == 200
     _assert_system_field_visibility(
-        related_classification.data["function_attributes"], "function", authenticated
+        related_classification.data["function_attributes"],
+        "function",
+        authenticated,
+        system_selections,
     )
+    if not authenticated:
+        _assert_no_private_system_details(related_classification.data)
     assert len(related_classification.data["phases"]) == 1
     _assert_nested_system_field_visibility(
         {
@@ -809,6 +874,7 @@ def test_system_fields_are_hidden_only_from_unauthenticated_api_responses(
             "phases": related_classification.data["phases"],
         },
         authenticated,
+        system_selections,
     )
 
     template_list = client.get(reverse("template-list"))
@@ -819,13 +885,17 @@ def test_system_fields_are_hidden_only_from_unauthenticated_api_responses(
         if item["id"] == template.uuid.hex
     )
     _assert_system_field_visibility(
-        template_list_data["attributes"], "function", authenticated
+        template_list_data["attributes"], "function", authenticated, system_selections
     )
+    if not authenticated:
+        _assert_no_private_system_details(template_list_data)
 
     template_detail = client.get(
         reverse("template-detail", kwargs={"uuid": template.uuid})
     )
     assert template_detail.status_code == 200
     _assert_system_field_visibility(
-        template_detail.data["attributes"], "function", authenticated
+        template_detail.data["attributes"], "function", authenticated, system_selections
     )
+    if not authenticated:
+        _assert_no_private_system_details(template_detail.data)

@@ -6,9 +6,11 @@ from rest_framework import exceptions, serializers
 
 from metarecord.models import Attribute, Classification, StructuralElement
 from metarecord.models.predefined_attributes import (
-    HIDDEN_ATTRIBUTE_IDENTIFIERS,
     KEYWORD_MAX_LENGTH,
+    REDUCED_ATTRIBUTE_IDENTIFIERS,
+    REMOVED_ATTRIBUTE_IDENTIFIERS,
     SYSTEM_FIELD_IDENTIFIERS,
+    get_public_system_field_value,
 )
 
 REQUIRED_ATTRIBUTE_ERROR_MESSAGE = _("This attribute is required.")
@@ -81,8 +83,17 @@ class StructuralElementSerializer(serializers.ModelSerializer):
         ret = super().to_representation(obj)
         user = self.context["request"].user
         if not user.is_authenticated and (attributes := ret.get("attributes", {})):
-            for identifier in HIDDEN_ATTRIBUTE_IDENTIFIERS:
+            for identifier in REMOVED_ATTRIBUTE_IDENTIFIERS:
                 attributes.pop(identifier, None)
+
+            for identifier in REDUCED_ATTRIBUTE_IDENTIFIERS:
+                if identifier not in attributes:
+                    continue
+                public_value = get_public_system_field_value(attributes[identifier])
+                if public_value is None:
+                    attributes.pop(identifier)
+                else:
+                    attributes[identifier] = public_value
 
         return ret
 
