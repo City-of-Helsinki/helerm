@@ -442,9 +442,12 @@ class FunctionFilterSet(django_filters.FilterSet):
     def filter_system(self, queryset, name, value):
         system_filter = Q()
         for identifier in SYSTEM_FIELD_IDENTIFIERS:
-            system_filter |= Q(
-                **{f"attributes__{identifier}__contains": [{"name": value}]}
-            )
+            for property_name in ("name", "logical_name", "key"):
+                system_filter |= Q(
+                    **{f"attributes__{identifier}__contains": [{property_name: value}]}
+                )
+        system_filter |= Q(attributes__InformationSystem=value)
+        system_filter |= Q(attributes__InformationSystem__contains=[value])
 
         function_ids = Function.objects.filter(system_filter).values("pk")
         phase_function_ids = Phase.objects.filter(system_filter).values("function_id")

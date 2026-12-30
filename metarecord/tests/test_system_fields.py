@@ -652,8 +652,37 @@ def test_system_filter_returns_a_function_only_once_when_system_is_repeated(
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("value", ("Logical one", "SYS-1", "name"))
-def test_system_filter_matches_only_the_system_name(user_api_client, function, value):
+@pytest.mark.parametrize(("identifier", "level"), SYSTEM_FIELD_LEVEL_CASES)
+@pytest.mark.parametrize("property_name", ("logical_name", "key"))
+def test_system_filter_matches_selected_system_details_on_every_allowed_level(
+    user_api_client, function, phase, action, record, identifier, level, property_name
+):
+    function.state = Function.APPROVED
+    _set_only_system_attribute(
+        function,
+        phase,
+        action,
+        record,
+        level,
+        identifier,
+        [dict(SYSTEM_SELECTIONS[0])],
+    )
+    function.save(update_fields=("state",))
+
+    response = user_api_client.get(
+        FUNCTION_LIST_URL,
+        {"system": SYSTEM_SELECTIONS[0][property_name]},
+    )
+
+    assert response.status_code == 200
+    assert [item["id"] for item in response.data["results"]] == [function.uuid.hex]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("value", ("logical_name", "name", "key", "Logical"))
+def test_system_filter_does_not_match_system_property_names_or_partial_values(
+    user_api_client, function, value
+):
     function.state = Function.APPROVED
     function.attributes = {SYSTEM_FIELD_IDENTIFIERS[0]: [dict(SYSTEM_SELECTIONS[0])]}
     function.save(update_fields=("state", "attributes"))
@@ -662,6 +691,30 @@ def test_system_filter_matches_only_the_system_name(user_api_client, function, v
 
     assert response.status_code == 200
     assert response.data["results"] == []
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("level", ("function", "phase", "action", "record"))
+@pytest.mark.parametrize(
+    "legacy_value",
+    (
+        pytest.param("Legacy system", id="text"),
+        pytest.param(["Legacy system", "Another legacy system"], id="list"),
+    ),
+)
+def test_system_filter_matches_legacy_information_system_on_every_level(
+    user_api_client, function, phase, action, record, level, legacy_value
+):
+    function.state = Function.APPROVED
+    function.save(update_fields=("state",))
+    _set_only_system_attribute(
+        function, phase, action, record, level, "InformationSystem", legacy_value
+    )
+
+    response = user_api_client.get(FUNCTION_LIST_URL, {"system": "Legacy system"})
+
+    assert response.status_code == 200
+    assert [item["id"] for item in response.data["results"]] == [function.uuid.hex]
 
 
 @pytest.mark.django_db
@@ -715,6 +768,23 @@ def test_system_filter_has_no_effect_for_unauthenticated_users(
         function.uuid.hex,
         second_function.uuid.hex,
     }
+
+
+@pytest.mark.django_db
+def test_system_filter_has_no_effect_for_unauthenticated_jhs_export(
+    api_client, function, second_function
+):
+    function.state = Function.APPROVED
+    function.attributes = {SYSTEM_FIELD_IDENTIFIERS[0]: [dict(SYSTEM_SELECTIONS[0])]}
+    function.save(update_fields=("state", "attributes"))
+    second_function.state = Function.APPROVED
+    second_function.save(update_fields=("state",))
+
+    response = api_client.get("/export/", {"system": "Logical one"})
+
+    assert response.status_code == 200
+    assert b"00 00" in response.content
+    assert b"00 01" in response.content
 
 
 def _assert_system_field_visibility(

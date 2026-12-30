@@ -76,7 +76,8 @@ paths:
         - name: system
           in: query
           description: >-
-            Return functions with a selected system of this exact name.
+            Return functions with a selected system matching this exact name,
+            logical name, key, or legacy InformationSystem value at any level.
             Available to signed-in users only.
           schema:
             type: string
