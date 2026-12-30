@@ -19,8 +19,8 @@ def prepare_attributes(obj: StructuralElement, prefix: str = "") -> dict:
             if key in SYSTEM_FIELD_IDENTIFIERS:
                 if not isinstance(value, list):
                     continue
-                value = [
-                    system["name"]
+                systems = [
+                    system
                     for system in value
                     if isinstance(system, dict)
                     and set(system) == {"key", "name", "logical_name"}
@@ -31,8 +31,19 @@ def prepare_attributes(obj: StructuralElement, prefix: str = "") -> dict:
                     and len(system["name"]) <= KEYWORD_MAX_LENGTH
                     and isinstance(system["logical_name"], str)
                 ]
-                if not value:
+                if not systems:
                     continue
+                value = [system["name"] for system in systems]
+                attributes[prefix + key + "+key"] = [
+                    system["key"] for system in systems
+                ]
+                logical_names = [
+                    system["logical_name"]
+                    for system in systems
+                    if system["logical_name"]
+                ]
+                if logical_names:
+                    attributes[prefix + key + "+logical_name"] = logical_names
             else:
                 value = str(value)
             attributes[prefix + key] = value

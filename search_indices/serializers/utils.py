@@ -2,11 +2,27 @@ from typing import Optional
 
 from elasticsearch_dsl.response.hit import Hit
 
-from metarecord.models.predefined_attributes import HIDDEN_ATTRIBUTE_IDENTIFIERS
+from metarecord.models.predefined_attributes import (
+    HIDDEN_ATTRIBUTE_IDENTIFIERS,
+    SYSTEM_FIELD_IDENTIFIERS,
+)
 
 
 def is_hidden_attribute_key(key: str) -> bool:
-    return key.rsplit("_", 1)[-1] in HIDDEN_ATTRIBUTE_IDENTIFIERS
+    attribute = key.removeprefix("attributes.")
+    attribute_identifier = (
+        attribute.partition("+")[0].partition(".")[0].rsplit("_", 1)[-1]
+    )
+    return attribute_identifier in HIDDEN_ATTRIBUTE_IDENTIFIERS
+
+
+def is_system_attribute_detail_key(key: str) -> bool:
+    attribute, separator, detail = key.partition("+")
+    return (
+        bool(separator)
+        and detail in {"logical_name", "key"}
+        and attribute.rsplit("_", 1)[-1] in SYSTEM_FIELD_IDENTIFIERS
+    )
 
 
 def get_attributes(
@@ -21,6 +37,9 @@ def get_attributes(
         attributes = {}
         attrs = attrs.to_dict()
         for key, value in attrs.items():
+            if is_system_attribute_detail_key(key):
+                continue
+
             key = key.replace("+", ".")
 
             if not authenticated and is_hidden_attribute_key(key):

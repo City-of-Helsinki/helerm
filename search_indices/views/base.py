@@ -9,7 +9,10 @@ from django_elasticsearch_dsl_drf.viewsets import BaseDocumentViewSet
 from metarecord.pagination import ESRecordPagination
 from search_indices.backends.faceted_attribute_backend import FacetedAttributeBackend
 from search_indices.serializers.utils import is_hidden_attribute_key
-from search_indices.views.utils import populate_filter_fields_with_attributes
+from search_indices.views.utils import (
+    get_system_field_search_fields,
+    populate_filter_fields_with_attributes,
+)
 
 
 class BaseSearchDocumentViewSet(BaseDocumentViewSet):
@@ -79,6 +82,9 @@ class BaseSearchDocumentViewSet(BaseDocumentViewSet):
         if not request.user.is_authenticated:
             self.filter_fields = self.filter_fields.copy()
             # System field contents are not public.
+            self.search_fields = self.search_fields + get_system_field_search_fields(
+                self.search_fields
+            )
             self._filter_search_fields_for_unauthenticated()
             self.attributes = FacetedAttributeBackend.get_attributes(
                 [self.document] if self.document else [],
@@ -91,6 +97,9 @@ class BaseSearchDocumentViewSet(BaseDocumentViewSet):
         else:
             self.attributes = self.base_attributes
             populate_filter_fields_with_attributes(self.filter_fields, self.attributes)
-            self.search_fields = self.base_search_fields
+            self.search_fields = (
+                self.base_search_fields
+                + get_system_field_search_fields(self.base_search_fields)
+            )
 
         super().initial(request, *args, **kwargs)
