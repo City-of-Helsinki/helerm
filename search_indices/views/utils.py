@@ -17,6 +17,23 @@ def get_system_field_search_fields(search_fields: tuple) -> tuple:
     )
 
 
+def _filter_attributes(filter_fields: dict, attributes: list) -> None:
+    attributes_to_filter = list(attributes)
+    for attribute in attributes:
+        if is_system_field_attribute(attribute):
+            attributes_to_filter.extend(
+                (f"{attribute}.logical_name", f"{attribute}.key")
+            )
+
+    for attribute in attributes_to_filter:
+        attribute_replaced = attribute.replace(".", "+")
+        # Example {"Subject.Scheme": "attributes.Subject+Scheme"}
+        filter_field = f"attributes.{attribute_replaced}"
+        if is_system_field_attribute(attribute):
+            filter_field += ".keyword"
+        filter_fields[attribute] = filter_field
+
+
 def populate_filter_fields_with_attributes(
     filter_fields: dict, attributes: list, exclude_hidden_attributes: bool = False
 ) -> None:
@@ -29,17 +46,4 @@ def populate_filter_fields_with_attributes(
                 filter_fields.pop(attribute, None)
 
     if attributes:
-        attributes_to_filter = list(attributes)
-        for attribute in attributes:
-            if is_system_field_attribute(attribute):
-                attributes_to_filter.extend(
-                    (f"{attribute}.logical_name", f"{attribute}.key")
-                )
-
-        for attribute in attributes_to_filter:
-            attribute_replaced = attribute.replace(".", "+")
-            # Example {"Subject.Scheme": "attributes.Subject+Scheme"}
-            filter_field = f"attributes.{attribute_replaced}"
-            if is_system_field_attribute(attribute):
-                filter_field += ".keyword"
-            filter_fields[attribute] = filter_field
+        _filter_attributes(filter_fields, attributes)
