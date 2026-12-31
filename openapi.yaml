@@ -242,6 +242,27 @@ paths:
                         type: array
                         items:
                           $ref: '#/components/schemas/Attribute'
+  /system-catalog/:
+    get:
+      tags:
+        - system-catalog
+      summary: Get the system catalog
+      description: >-
+        Returns every catalog entry from both sources and in every state,
+        ordered by name and then key, without pagination.
+      security:
+        - JWTAuth: []
+      responses:
+        '200':
+          description: A plain JSON array of system catalog entries
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SystemCatalogEntry'
+        '401':
+          $ref: '#/components/responses/NotAuthenticated'
   '/attribute/{attribute_id}/':
     get:
       tags:
@@ -927,6 +948,59 @@ components:
         index:
           description: Index number
           type: integer
+    SystemCatalogEntry:
+      type: object
+      description: Entry from the ServiceNow or manual system catalog source
+      example:
+        key: SYS-1000
+        source: servicenow
+        name: Example system
+        logical_name: Example logical name
+        alias: ''
+        state: in_use
+        selectable_for_new_description: true
+      required:
+        - key
+        - source
+        - name
+        - logical_name
+        - alias
+        - state
+        - selectable_for_new_description
+      properties:
+        key:
+          description: >-
+            Järjestelmätunnus. Identifies the system; store and compare this,
+            never the name.
+          type: string
+        source:
+          description: Where the entry comes from
+          type: string
+          enum:
+            - servicenow
+            - manual
+        name:
+          description: Nimi
+          type: string
+        logical_name:
+          description: Looginen nimi. Empty string when missing, never null.
+          type: string
+        alias:
+          description: >-
+            Alias from ServiceNow. Empty string when missing and always for
+            manual entries.
+          type: string
+        state:
+          description: Current catalog state
+          type: string
+          enum:
+            - in_use
+            - withdrawn
+            - missing
+            - retired
+        selectable_for_new_description:
+          description: Whether the entry can be selected in a new description
+          type: boolean
     AttributeDict:
       type: object
       description: |
