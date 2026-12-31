@@ -53,6 +53,9 @@ env = environ.Env(
     CONN_MAX_AGE=(int, 0),
     DATABASE_URL=(str, "postgres:///helerm"),
     DATABASE_PASSWORD=(str, ""),
+    SERVICENOW_URL=(str, ""),
+    SERVICENOW_USERNAME=(str, ""),
+    SERVICENOW_PASSWORD=(str, ""),
     HEL_SITE_TYPE=(str, "dev"),
     TOKEN_AUTH_ACCEPTED_AUDIENCE=(str, ""),
     TOKEN_AUTH_SHARED_SECRET=(str, ""),
@@ -115,6 +118,10 @@ if os.path.exists(env_file_path):
     # Logging configuration is not available at this point
     print(f"Reading config from {env_file_path}")  # noqa: T201
     environ.Env.read_env(env_file_path)
+
+SERVICENOW_URL = env("SERVICENOW_URL")
+SERVICENOW_USERNAME = env("SERVICENOW_USERNAME")
+SERVICENOW_PASSWORD = env("SERVICENOW_PASSWORD")
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = env("DEBUG")

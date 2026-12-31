@@ -1,5 +1,6 @@
 # Elasticsearch default keyword ignore_above
 KEYWORD_MAX_LENGTH = 256
+SYSTEM_CATALOG_KEY_MAX_LENGTH = 64
 
 SYSTEM_FIELD_IDENTIFIERS = (
     "RegistrationSystem",

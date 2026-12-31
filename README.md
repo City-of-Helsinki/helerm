@@ -173,6 +173,15 @@ python manage.py export_data <xml file>
 
 - Or using the API http://127.0.0.1:8080/export/
 
+## ServiceNow sync
+
+Configure `SERVICENOW_URL`, `SERVICENOW_USERNAME` and `SERVICENOW_PASSWORD`
+for the ServiceNow instance used by the current environment. Then run:
+
+```
+python manage.py sync_servicenow_systems
+```
+
 ## Commit message format
 
 New commit messages must adhere to the [Conventional Commits](https://www.conventionalcommits.org/)

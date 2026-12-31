@@ -2,7 +2,7 @@ from django.db import models
 from django.utils.translation import gettext_lazy as _
 
 from .base import TimeStampedModel, UUIDPrimaryKeyModel
-from .predefined_attributes import KEYWORD_MAX_LENGTH
+from .predefined_attributes import KEYWORD_MAX_LENGTH, SYSTEM_CATALOG_KEY_MAX_LENGTH
 
 
 class SystemCatalogEntryQuerySet(models.QuerySet):
@@ -30,14 +30,23 @@ class SystemCatalogEntry(TimeStampedModel, UUIDPrimaryKeyModel):
         verbose_name=_("source"), max_length=10, choices=Source.choices
     )
     key = models.CharField(
-        verbose_name=_("key"), max_length=64, unique=True, editable=False
+        verbose_name=_("key"),
+        max_length=SYSTEM_CATALOG_KEY_MAX_LENGTH,
+        unique=True,
+        editable=False,
     )
     name = models.CharField(verbose_name=_("name"), max_length=KEYWORD_MAX_LENGTH)
     logical_name = models.CharField(
-        verbose_name=_("logical name"), max_length=256, blank=True, default=""
+        verbose_name=_("logical name"),
+        max_length=KEYWORD_MAX_LENGTH,
+        blank=True,
+        default="",
     )
     alias = models.CharField(
-        verbose_name=_("alias"), max_length=256, blank=True, default=""
+        verbose_name=_("alias"),
+        max_length=KEYWORD_MAX_LENGTH,
+        blank=True,
+        default="",
     )
     state = models.CharField(
         verbose_name=_("state"),
