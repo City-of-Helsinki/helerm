@@ -17,15 +17,23 @@ REQUIRED_ATTRIBUTE_ERROR_MESSAGE = _("This attribute is required.")
 SYSTEM_FIELD_PROPERTIES = frozenset({"key", "name", "logical_name"})
 
 
-def _validate_system_field_name_length(value):
+def _validate_system_field_lengths(value):
     systems = value if isinstance(value, list) else [value]
     for system in systems:
         if isinstance(system, dict):
-            name = system.get("name")
-            if isinstance(name, str) and len(name) > KEYWORD_MAX_LENGTH:
-                return _("System name must not exceed %(max_length)s characters.") % {
-                    "max_length": KEYWORD_MAX_LENGTH
-                }
+            for property_name in ("name", "logical_name", "key"):
+                property_value = system.get(property_name)
+                if (
+                    isinstance(property_value, str)
+                    and len(property_value) > KEYWORD_MAX_LENGTH
+                ):
+                    return _(
+                        "System %(property_name)s must not exceed "
+                        "%(max_length)s characters."
+                    ) % {
+                        "property_name": property_name,
+                        "max_length": KEYWORD_MAX_LENGTH,
+                    }
 
     return None
 
@@ -51,7 +59,7 @@ def _validate_system_field_value(value):
         if not system["name"]:
             return _("System name must not be empty.")
 
-    return _validate_system_field_name_length(value)
+    return _validate_system_field_lengths(value)
 
 
 class BaseModelSerializer(serializers.ModelSerializer):
@@ -128,7 +136,7 @@ class StructuralElementSerializer(serializers.ModelSerializer):
         for identifier in SYSTEM_FIELD_IDENTIFIERS:
             if identifier not in attrs:
                 continue
-            error = _validate_system_field_name_length(attrs[identifier])
+            error = _validate_system_field_lengths(attrs[identifier])
             if error is not None:
                 system_field_errors[identifier] = [error]
 

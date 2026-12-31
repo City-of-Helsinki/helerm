@@ -323,6 +323,16 @@ def test_system_field_accepts_name_at_maximum_length(
             "System name must not exceed 256 characters.",
             id="name-too-long",
         ),
+        pytest.param(
+            [{"key": "SYS-1", "name": "System one", "logical_name": "x" * 257}],
+            "System logical_name must not exceed 256 characters.",
+            id="logical-name-too-long",
+        ),
+        pytest.param(
+            [{"key": "x" * 257, "name": "System one", "logical_name": ""}],
+            "System key must not exceed 256 characters.",
+            id="key-too-long",
+        ),
     ],
 )
 def test_invalid_system_field_values_are_rejected_when_sent_for_review(
