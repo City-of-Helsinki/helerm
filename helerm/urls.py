@@ -11,6 +11,7 @@ from metarecord.views import (
     FunctionViewSet,
     JHSExportViewSet,
     RecordViewSet,
+    SystemCatalogViewSet,
     TemplateViewSet,
 )
 from search_indices.views import (
@@ -27,6 +28,7 @@ router = DefaultRouter()
 router.register(r"function", FunctionViewSet)
 router.register(r"record", RecordViewSet)
 router.register(r"attribute", AttributeViewSet)
+router.register(r"system-catalog", SystemCatalogViewSet, basename="system-catalog")
 router.register(r"template", TemplateViewSet, basename="template")
 router.register(r"user", UserViewSet)
 router.register(r"classification", ClassificationViewSet)
