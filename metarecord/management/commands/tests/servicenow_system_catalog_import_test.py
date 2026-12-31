@@ -446,6 +446,27 @@ def test_servicenow_source_fetches_next_page_when_first_page_is_short(
     assert [record.key for record in records] == ["SYS-0", "SYS-2"]
 
 
+@pytest.mark.parametrize(
+    ("result", "error"),
+    (
+        ({}, "ServiceNow result at offset 0 must be a list"),
+        ("not-a-list", "ServiceNow result at offset 0 must be a list"),
+        ([None], "ServiceNow result row 1 at offset 0 must be an object"),
+    ),
+)
+def test_servicenow_source_rejects_malformed_result_pages(
+    requests_mock, settings, result, error
+):
+    _configure_settings(settings)
+    requests_mock.get(
+        f"https://servicenow.example{TABLE_API_PATH}",
+        json={"result": result},
+    )
+
+    with pytest.raises(ValueError, match=error):
+        ServiceNowClient().fetch_system_catalog_records()
+
+
 def test_servicenow_source_maps_states_and_keeps_shared_application_ids(
     requests_mock, settings
 ):
@@ -581,6 +602,41 @@ def test_sync_servicenow_systems_command_does_not_change_catalog_on_later_page_e
     assert any(record.exc_info for record in caplog.records)
     assert "later page failed" in caplog.text
     assert "ServiceNow system catalog sync failed" in caplog.text
+
+
+@pytest.mark.django_db
+def test_sync_servicenow_systems_command_rejects_malformed_later_page_before_writes(
+    requests_mock, settings, monkeypatch, caplog
+):
+    _configure_settings(settings)
+    monkeypatch.setattr(sync_servicenow_systems, "PAGE_SIZE", 1)
+    entry = SystemCatalogEntry.objects.create(
+        source=SystemCatalogEntry.Source.SERVICENOW,
+        key="SYS-1000",
+        name="Original name",
+    )
+    requests_mock.get(
+        f"https://servicenow.example{TABLE_API_PATH}",
+        response_list=[
+            {
+                "json": {"result": [_row(name="Updated name")]},
+                "headers": {"Link": _next_link_header(1)},
+            },
+            {"json": {"result": {}}},
+        ],
+    )
+
+    with caplog.at_level(logging.ERROR):
+        with pytest.raises(SystemExit) as error:
+            _run_command_from_argv(monkeypatch)
+
+    assert error.value.code != 0
+    entry.refresh_from_db()
+    assert entry.name == "Original name"
+    assert entry.state == SystemCatalogEntry.State.IN_USE
+    assert SystemCatalogEntry.objects.count() == 1
+    assert any(record.exc_info for record in caplog.records)
+    assert "ServiceNow result at offset 1 must be a list" in caplog.text
 
 
 @pytest.mark.django_db

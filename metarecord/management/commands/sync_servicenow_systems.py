@@ -1,5 +1,5 @@
 import logging
-from typing import Mapping
+from collections.abc import Mapping
 
 import requests
 from django.conf import settings
@@ -78,7 +78,19 @@ class ServiceNowClient:
                 timeout=REQUEST_TIMEOUT,
             )
             response.raise_for_status()
-            page = response.json()["result"]
+            payload = response.json()
+            page = payload.get("result")
+            if not isinstance(page, list):
+                raise ValueError(
+                    f"ServiceNow result at offset {offset} must be a list."
+                )
+            for row_number, row in enumerate(page, start=1):
+                if not isinstance(row, Mapping):
+                    raise ValueError(
+                        f"ServiceNow result row {row_number} at offset {offset} "
+                        "must be an object."
+                    )
+
             rows.extend(page)
 
             if "next" not in response.links:
