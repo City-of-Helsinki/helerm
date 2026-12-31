@@ -6,7 +6,10 @@ from django.utils import translation
 from rest_framework.reverse import reverse
 
 from metarecord.models import Action, Function, Phase, Record
-from metarecord.models.predefined_attributes import HIDDEN_ATTRIBUTE_IDENTIFIERS
+from metarecord.models.predefined_attributes import (
+    HIDDEN_ATTRIBUTE_IDENTIFIERS,
+    SYSTEM_FIELD_IDENTIFIERS,
+)
 from search_indices.documents import RecordDocument
 from search_indices.serializers.utils import is_hidden_attribute_key
 
@@ -25,7 +28,6 @@ ATTRIBUTE_LEVEL_LIST_URLS = (
 )
 
 ATTRIBUTE_VALIDATION_MODELS = (Function, Phase, Action, Record)
-SYSTEM_FIELD_IDENTIFIERS = HIDDEN_ATTRIBUTE_IDENTIFIERS[1:]
 
 
 @pytest.fixture
@@ -669,28 +671,28 @@ class TestSystemFieldSearch:
         system_fields = {
             "RegistrationSystem": [
                 {
-                    "key": "SYS-REG-1",
-                    "name": "Registration System One",
-                    "logical_name": "Registration Logical Name",
+                    "key": "regkeyunique001",
+                    "name": "regnameunique001",
+                    "logical_name": "reglogicalunique001",
                 },
                 {
-                    "key": "SYS-REG-2",
-                    "name": "Registration System With Several Words",
-                    "logical_name": "Another Logical Name",
+                    "key": "regkeyunique002",
+                    "name": "regnameunique002 with several words",
+                    "logical_name": "reglogicalunique002",
                 },
             ],
             "StorageSystem": [
                 {
-                    "key": "SYS-STORE-1",
-                    "name": "Storage System",
-                    "logical_name": "Storage Logical Name",
+                    "key": "storekeyunique001",
+                    "name": "storenameunique001",
+                    "logical_name": "storelogicalunique001",
                 }
             ],
             "ArchivingSystem": [
                 {
-                    "key": "SYS-ARCHIVE-1",
-                    "name": "Archiving System",
-                    "logical_name": "Archiving Logical Name",
+                    "key": "archivekeyunique001",
+                    "name": "archivenameunique001",
+                    "logical_name": "archivelogicalunique001",
                 }
             ],
         }
@@ -703,44 +705,66 @@ class TestSystemFieldSearch:
             identifier: [system["name"] for system in systems]
             for identifier, systems in system_fields.items()
         }
+        expected_logical_names = {
+            identifier: [system["logical_name"] for system in systems]
+            for identifier, systems in system_fields.items()
+        }
+        expected_keys = {
+            identifier: [system["key"] for system in systems]
+            for identifier, systems in system_fields.items()
+        }
         assert all(
             indexed_attributes[f"record_{identifier}"] == names
             for identifier, names in expected_names.items()
+        )
+        assert all(
+            indexed_attributes[f"record_{identifier}+logical_name"] == logical_names
+            for identifier, logical_names in expected_logical_names.items()
+        )
+        assert all(
+            indexed_attributes[f"record_{identifier}+key"] == keys
+            for identifier, keys in expected_keys.items()
         )
         assert not any(key.startswith("asiakirja_") for key in indexed_attributes)
 
         RecordDocument().update(record_2)
         RecordDocument._index.refresh()
 
-        for names in expected_names.values():
-            for name in names:
-                response = user_api_client.get(RECORD_LIST_URL, {"search": name})
-                assert response.status_code == 200
-                results = (
-                    response.data["results"]
-                    if "results" in response.data
-                    else response.data
-                )
-                assert record.uuid.hex in {result["id"] for result in results}
+        for identifier, systems in system_fields.items():
+            for system in systems:
+                for detail in ("name", "logical_name", "key"):
+                    response = user_api_client.get(
+                        RECORD_LIST_URL, {"search": system[detail]}
+                    )
+                    assert response.status_code == 200
+                    results = (
+                        response.data["results"]
+                        if "results" in response.data
+                        else response.data
+                    )
+                    assert record.uuid.hex in {result["id"] for result in results}
 
-        for identifier, names in expected_names.items():
-            response = user_api_client.get(
-                RECORD_LIST_URL,
-                {f"record_{identifier}": names[0]},
-                HTTP_ACCEPT_LANGUAGE="fi",
-            )
-            assert response.status_code == 200
-            results = (
-                response.data["results"]
-                if "results" in response.data
-                else response.data
-            )
-            assert record.uuid.hex in {result["id"] for result in results}
-            assert record_2.uuid.hex not in {result["id"] for result in results}
+                for detail in ("name", "logical_name", "key"):
+                    filter_field = (
+                        f"record_{identifier}"
+                        if detail == "name"
+                        else f"record_{identifier}.{detail}"
+                    )
+                    response = user_api_client.get(
+                        RECORD_LIST_URL, {filter_field: system[detail]}
+                    )
+                    assert response.status_code == 200
+                    results = (
+                        response.data["results"]
+                        if "results" in response.data
+                        else response.data
+                    )
+                    assert record.uuid.hex in {result["id"] for result in results}
+                    assert record_2.uuid.hex not in {result["id"] for result in results}
 
         response = user_api_client.get(
             RECORD_LIST_URL,
-            {"record_RegistrationSystem": "Registration System With Several Words"},
+            {"record_RegistrationSystem": "regnameunique002 with several words"},
         )
         assert response.status_code == 200
         results = (
@@ -749,8 +773,8 @@ class TestSystemFieldSearch:
         assert record.uuid.hex in {result["id"] for result in results}
 
         for invalid_value in (
-            "SYS-REG-1",
-            "Registration Logical Name",
+            "regkeyunique001",
+            "reglogicalunique001",
             "name",
         ):
             response = user_api_client.get(
@@ -767,19 +791,82 @@ class TestSystemFieldSearch:
 
         response = user_api_client.get(RECORD_LIST_URL)
         assert response.status_code == 200
+        results = (
+            response.data["results"] if "results" in response.data else response.data
+        )
+        record_result = next(
+            result for result in results if result["id"] == record.uuid.hex
+        )
+        for identifier, names in expected_names.items():
+            attributes = record_result["attributes"]
+            assert attributes[f"record_{identifier}"] == names
+            assert f"record_{identifier}.logical_name" not in attributes
+            assert f"record_{identifier}.key" not in attributes
+
         facets = response.data["facets"]
         for identifier, names in expected_names.items():
             buckets = facets[f"_attribute_record_{identifier}"]["buckets"]
-            assert {bucket["key"] for bucket in buckets} >= set(names)
+            facet_values = {bucket["key"] for bucket in buckets}
+            assert facet_values >= set(names)
+            assert not facet_values.intersection(expected_logical_names[identifier])
+            assert not facet_values.intersection(expected_keys[identifier])
 
-        response = api_client.get(
-            RECORD_LIST_URL, {"search": "Registration System One"}
-        )
+        response = api_client.get(RECORD_LIST_URL)
         assert response.status_code == 200
         results = (
             response.data["results"] if "results" in response.data else response.data
         )
-        assert record.uuid.hex not in {result["id"] for result in results}
+        anonymous_result = next(
+            result for result in results if result["id"] == record.uuid.hex
+        )
+        assert not any(
+            is_hidden_attribute_key(key) for key in anonymous_result["attributes"]
+        )
+        anonymous_facets = response.data.get("facets", response.data)
+        assert all(
+            f"_attribute_record_{identifier}" not in anonymous_facets
+            for identifier in SYSTEM_FIELD_IDENTIFIERS
+        )
+        private_values = [
+            value
+            for systems in system_fields.values()
+            for system in systems
+            for value in (system["name"], system["key"])
+        ]
+        assert not any(value in str(response.data) for value in private_values)
+        unfiltered_ids = {result["id"] for result in results}
+        for system in (
+            system for systems in system_fields.values() for system in systems
+        ):
+            for detail in ("name", "logical_name", "key"):
+                response = api_client.get(RECORD_LIST_URL, {"search": system[detail]})
+                assert response.status_code == 200
+                results = (
+                    response.data["results"]
+                    if "results" in response.data
+                    else response.data
+                )
+                assert record.uuid.hex not in {result["id"] for result in results}
+
+        for identifier, systems in system_fields.items():
+            for system in systems:
+                for filter_field, value in (
+                    (f"record_{identifier}", system["name"]),
+                    (f"record_{identifier}.logical_name", system["logical_name"]),
+                    (f"record_{identifier}.key", system["key"]),
+                ):
+                    filtered_response = api_client.get(
+                        RECORD_LIST_URL, {filter_field: value}
+                    )
+                    assert filtered_response.status_code == 200
+                    filtered_results = (
+                        filtered_response.data["results"]
+                        if "results" in filtered_response.data
+                        else filtered_response.data
+                    )
+                    assert {
+                        result["id"] for result in filtered_results
+                    } == unfiltered_ids
 
     def test_maximum_length_system_name_is_filterable_and_faceted(
         self, user_api_client, record
@@ -832,6 +919,43 @@ class TestSystemFieldSearch:
         facets = response.data["facets"]
         buckets = facets["_attribute_record_RegistrationSystem"]["buckets"]
         assert overlong_name not in {bucket["key"] for bucket in buckets}
+
+    def test_system_without_logical_name_is_indexed(self, user_api_client, record):
+        record.attributes = {
+            "RegistrationSystem": [
+                {
+                    "key": "uniquesyskey9001",
+                    "name": "System Without Logical Name",
+                    "logical_name": "",
+                }
+            ]
+        }
+        record.save()
+
+        indexed_attributes = RecordDocument().prepare_attributes(record)
+        assert indexed_attributes["record_RegistrationSystem"] == [
+            "System Without Logical Name"
+        ]
+        assert indexed_attributes["record_RegistrationSystem+key"] == [
+            "uniquesyskey9001"
+        ]
+        assert "record_RegistrationSystem+logical_name" not in indexed_attributes
+
+        RecordDocument().update(record)
+        RecordDocument._index.refresh()
+        for filter_field, value in (
+            ("search", "System Without Logical Name"),
+            ("search", "uniquesyskey9001"),
+            ("record_RegistrationSystem.key", "uniquesyskey9001"),
+        ):
+            response = user_api_client.get(RECORD_LIST_URL, {filter_field: value})
+            assert response.status_code == 200
+            results = (
+                response.data["results"]
+                if "results" in response.data
+                else response.data
+            )
+            assert record.uuid.hex in {result["id"] for result in results}
 
     def test_draft_plain_text_system_field_is_indexed_without_error(
         self, user_api_client, record

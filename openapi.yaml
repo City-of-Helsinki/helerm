@@ -76,7 +76,8 @@ paths:
         - name: system
           in: query
           description: >-
-            Return functions with a selected system of this exact name.
+            Return functions with a selected system matching this exact name,
+            logical name, key, or legacy InformationSystem value at any level.
             Available to signed-in users only.
           schema:
             type: string
@@ -936,6 +937,11 @@ components:
         RegistrationSystem, StorageSystem and ArchivingSystem contain arrays of
         objects. Each object has string properties key, name and logical_name;
         logical_name may be empty.
+
+        For unauthenticated users, these fields contain only objects with a
+        non-empty logical_name property. Objects without one and fields without
+        any public logical names are omitted. Signed-in users receive the full
+        objects, including key and name.
 
         Example:
         {

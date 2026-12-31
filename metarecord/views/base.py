@@ -6,24 +6,34 @@ from rest_framework import exceptions, serializers
 
 from metarecord.models import Attribute, Classification, StructuralElement
 from metarecord.models.predefined_attributes import (
-    HIDDEN_ATTRIBUTE_IDENTIFIERS,
     KEYWORD_MAX_LENGTH,
+    REDUCED_ATTRIBUTE_IDENTIFIERS,
+    REMOVED_ATTRIBUTE_IDENTIFIERS,
     SYSTEM_FIELD_IDENTIFIERS,
+    get_public_system_field_value,
 )
 
 REQUIRED_ATTRIBUTE_ERROR_MESSAGE = _("This attribute is required.")
 SYSTEM_FIELD_PROPERTIES = frozenset({"key", "name", "logical_name"})
 
 
-def _validate_system_field_name_length(value):
+def _validate_system_field_lengths(value):
     systems = value if isinstance(value, list) else [value]
     for system in systems:
         if isinstance(system, dict):
-            name = system.get("name")
-            if isinstance(name, str) and len(name) > KEYWORD_MAX_LENGTH:
-                return _("System name must not exceed %(max_length)s characters.") % {
-                    "max_length": KEYWORD_MAX_LENGTH
-                }
+            for property_name in ("name", "logical_name", "key"):
+                property_value = system.get(property_name)
+                if (
+                    isinstance(property_value, str)
+                    and len(property_value) > KEYWORD_MAX_LENGTH
+                ):
+                    return _(
+                        "System %(property_name)s must not exceed "
+                        "%(max_length)s characters."
+                    ) % {
+                        "property_name": property_name,
+                        "max_length": KEYWORD_MAX_LENGTH,
+                    }
 
     return None
 
@@ -49,7 +59,7 @@ def _validate_system_field_value(value):
         if not system["name"]:
             return _("System name must not be empty.")
 
-    return _validate_system_field_name_length(value)
+    return _validate_system_field_lengths(value)
 
 
 class BaseModelSerializer(serializers.ModelSerializer):
@@ -81,8 +91,17 @@ class StructuralElementSerializer(serializers.ModelSerializer):
         ret = super().to_representation(obj)
         user = self.context["request"].user
         if not user.is_authenticated and (attributes := ret.get("attributes", {})):
-            for identifier in HIDDEN_ATTRIBUTE_IDENTIFIERS:
+            for identifier in REMOVED_ATTRIBUTE_IDENTIFIERS:
                 attributes.pop(identifier, None)
+
+            for identifier in REDUCED_ATTRIBUTE_IDENTIFIERS:
+                if identifier not in attributes:
+                    continue
+                public_value = get_public_system_field_value(attributes[identifier])
+                if public_value is None:
+                    attributes.pop(identifier)
+                else:
+                    attributes[identifier] = public_value
 
         return ret
 
@@ -117,7 +136,7 @@ class StructuralElementSerializer(serializers.ModelSerializer):
         for identifier in SYSTEM_FIELD_IDENTIFIERS:
             if identifier not in attrs:
                 continue
-            error = _validate_system_field_name_length(attrs[identifier])
+            error = _validate_system_field_lengths(attrs[identifier])
             if error is not None:
                 system_field_errors[identifier] = [error]
 
