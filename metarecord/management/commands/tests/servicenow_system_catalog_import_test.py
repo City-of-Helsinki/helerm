@@ -43,6 +43,10 @@ def _configure_settings(settings):
     settings.SERVICENOW_PASSWORD = "test-password"
 
 
+def _next_link_header(offset):
+    return f'<https://servicenow.example{TABLE_API_PATH}?sysparm_offset={offset}>;rel="next"'
+
+
 def _catalog_record(
     key="SYS-1000",
     name="Finance system",
@@ -71,6 +75,7 @@ def test_servicenow_source_sends_configured_read_request(requests_mock, settings
         "sysparm_exclude_reference_link": ["true"],
         "sysparm_limit": [str(PAGE_SIZE)],
         "sysparm_offset": ["0"],
+        "sysparm_suppress_pagination_header": ["false"],
     }
     assert request.headers["Authorization"] == (
         "Basic dGVzdC11c2VyOnRlc3QtcGFzc3dvcmQ="
@@ -409,28 +414,36 @@ def test_import_system_catalog_records_rolls_back_all_changes_on_write_failure(
     ] == initial_values
 
 
-def test_servicenow_source_fetches_every_page(requests_mock, settings):
+def test_servicenow_source_fetches_next_page_when_first_page_is_short(
+    requests_mock, settings, monkeypatch
+):
     _configure_settings(settings)
-    first_page = [_row(key=f"SYS-{index}") for index in range(PAGE_SIZE)]
-    second_page = [_row(key=f"SYS-{PAGE_SIZE}")]
+    monkeypatch.setattr(sync_servicenow_systems, "PAGE_SIZE", 2)
+    endpoint = f"https://servicenow.example{TABLE_API_PATH}"
+    first_page = [_row(key="SYS-0")]
+    second_page = [_row(key="SYS-2")]
     requests_mock.get(
-        f"https://servicenow.example{TABLE_API_PATH}",
+        endpoint,
         response_list=[
-            {"json": {"result": first_page}},
+            {
+                "json": {"result": first_page},
+                "headers": {
+                    "Link": (
+                        f'<{endpoint}?sysparm_offset=2&sysparm_limit=2>;rel="next"'
+                    )
+                },
+            },
             {"json": {"result": second_page}},
         ],
     )
 
     records = ServiceNowClient().fetch_system_catalog_records()
 
-    assert len(records) == PAGE_SIZE + 1
+    assert len(records) == 2
     assert [
         request.qs["sysparm_offset"][0] for request in requests_mock.request_history
-    ] == [
-        "0",
-        str(PAGE_SIZE),
-    ]
-    assert records[-1].key == f"SYS-{PAGE_SIZE}"
+    ] == ["0", "2"]
+    assert [record.key for record in records] == ["SYS-0", "SYS-2"]
 
 
 def test_servicenow_source_maps_states_and_keeps_shared_application_ids(
@@ -494,7 +507,10 @@ def test_servicenow_source_raises_when_a_later_page_fails(
     requests_mock.get(
         f"https://servicenow.example{TABLE_API_PATH}",
         response_list=[
-            {"json": {"result": first_page}},
+            {
+                "json": {"result": first_page},
+                "headers": {"Link": _next_link_header(PAGE_SIZE)},
+            },
             later_response,
         ],
     )
@@ -545,7 +561,10 @@ def test_sync_servicenow_systems_command_does_not_change_catalog_on_later_page_e
     requests_mock.get(
         f"https://servicenow.example{TABLE_API_PATH}",
         response_list=[
-            {"json": {"result": [_row(name="Updated name")]}},
+            {
+                "json": {"result": [_row(name="Updated name")]},
+                "headers": {"Link": _next_link_header(1)},
+            },
             {"exc": requests.Timeout("later page failed")},
         ],
     )

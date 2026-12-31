@@ -72,6 +72,7 @@ class ServiceNowClient:
                     "sysparm_exclude_reference_link": "true",
                     "sysparm_limit": PAGE_SIZE,
                     "sysparm_offset": offset,
+                    "sysparm_suppress_pagination_header": "false",
                 },
                 auth=(settings.SERVICENOW_USERNAME, settings.SERVICENOW_PASSWORD),
                 timeout=REQUEST_TIMEOUT,
@@ -80,7 +81,7 @@ class ServiceNowClient:
             page = response.json()["result"]
             rows.extend(page)
 
-            if len(page) < PAGE_SIZE:
+            if "next" not in response.links:
                 break
             offset += PAGE_SIZE
 
